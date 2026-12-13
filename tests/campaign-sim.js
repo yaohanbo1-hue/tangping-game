@@ -10,6 +10,7 @@ function campaign({ seed = 20261106, difficulty = 'normal', profile = 'balanced'
   game.run(`newGame(); G.experience=${JSON.stringify(experience)}; G.mode=${JSON.stringify(mode)}; G.diffKey=${JSON.stringify(difficulty)};
     G.prepTimer*=diffCfg().prepMul; G.prepTotal=G.prepTimer; paused=false;
     globalThis.policyProfile=${JSON.stringify(profile)};
+    const bossDefensePolicy=G.diffKey==='hell' && (policyProfile==='balanced'||policyProfile==='relaxed');
     globalThis.policyWatch=${JSON.stringify(watchChoices)};globalThis.policyWatchLog=[];
     globalThis.policyClock=0; globalThis.policyNext=0; globalThis.policyWave=0;
     globalThis.policyActions={build:0,upgrade:0,branch:0,tech:0,rune:0,skills:0};
@@ -45,13 +46,25 @@ function campaign({ seed = 20261106, difficulty = 'normal', profile = 'balanced'
       }
       const alive=G.enemies.filter(e=>!e.dead), boss=alive.some(e=>e.boss);
       const close=alive.some(e=>e.x>WALL_X-40);
-      if(G.doors.some(d=>d.hp<d.maxHp*.5) || G.bed.hp<G.bed.maxHp*.65) {
+      const finalBoss=alive.find(e=>e.bossKey==='final');
+      const finalCast=!!(bossDefensePolicy && finalBoss?.encounter?.cast);
+      if(G.doors.some(d=>d.hp<d.maxHp*(finalCast ? .70 : .5)) || G.bed.hp<G.bed.maxHp*.65) {
       if(G.skills.mend<=0) {useSkill('mend');policyActions.skills++;}
       }
       const cast=(key,condition)=>{if(condition && G.skills[key]<=0) {useSkill(key);policyActions.skills++;}};
       cast('siphon',alive.length>=4 || boss); cast('meteor',alive.length>=8 || boss);
-      cast('overclock',alive.length>=12 || boss); if(policyProfile!=='no-control')cast('freeze',alive.some(e=>e.boss && e.encounter && e.encounter.cast) || close && (alive.length>=10 || boss));
-      if(policyProfile!=='no-control')cast('repel',alive.some(e=>e.x>WALL_X+40));
+      cast('overclock',alive.length>=12 || boss); if(policyProfile!=='no-control')cast('freeze',bossDefensePolicy&&finalBoss ? finalCast :
+        alive.some(e=>e.boss && e.encounter && e.encounter.cast) || close && (alive.length>=10 || boss));
+      if(policyProfile!=='no-control')cast('repel',bossDefensePolicy&&finalBoss ? finalCast && G.buff.freeze<=0 :
+        alive.some(e=>e.x>WALL_X+40));
+      // Hell must be survivable with legal defenses, not automatic story buffs.
+      // Prioritize long-term door and bed health once late bosses can breach.
+      if(bossDefensePolicy && G.wave>=35){
+        const door=G.doors.slice().sort((a,b)=>a.lv-b.lv||a.lane-b.lane)[0];
+        const goal=G.wave>=55?13:G.wave>=45?12:11;
+        if(door.lv<goal && G.gold>=doorUpgradeCost(door.lv))upgradeDoor(door);
+        else if(G.bed.lv<Math.max(8,goal-1) && G.gold>=bedUpgradeCost(G.bed.lv))upgradeBed();
+      }
       for(const [type,c,r] of policyPlan) {
         if(!G.grid[r*COLS+c]) {
           if(G.gold>=BUILD_DEFS[type].cost.gold && tryBuild(type,c,r)) policyActions.build++;

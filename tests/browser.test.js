@@ -31,6 +31,7 @@ async function exercise(engine,name,mobile) {
     await page.goto('http://127.0.0.1:'+server.address().port+'/');
     await page.locator('#experienceCards [data-experience="combat"]').click();
     await page.locator('#btnStart').click();
+    await page.locator('#tutorialSkip').click();
     await page.waitForFunction(()=>G && G.experience==='combat' && !paused);
     assert.equal(await page.locator('#techList .tech').count(),28,'all four technology tiers are mounted');
     assert.equal(await page.locator('#techList [data-k="annihilation"]').count(),1,'tier four remains available in the UI');
@@ -70,6 +71,7 @@ async function exercise(engine,name,mobile) {
     await page.waitForFunction(()=>G.state==='win');
     assert.equal(await page.evaluate(()=>META.endingIds.length),0,'combat does not unlock endings');
     await page.locator('#restartCombat').click();
+    await page.locator('#tutorialSkip').click();
     await page.waitForFunction(()=>G.wave===0 && G.experience==='combat' && !G.over);
     assert.equal(await page.evaluate(()=>Object.keys(G.storyState.events).length),0,'restart clears ledger');
     assert.equal(videos.length,0);
