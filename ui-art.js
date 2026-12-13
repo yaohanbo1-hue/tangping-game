@@ -58,7 +58,10 @@ const UiArt = (() => {
   function building(type,branch=null){
     const key='building:'+type+':'+(branch||'');if(thumbnails.has(key))return thumbnails.get(key);
     const def=BUILD_DEFS[type];if(!def||typeof BuildingArt==='undefined')return '';
-    const image=document.createElement('canvas');image.width=112;image.height=96;const c=image.getContext('2d');c.translate(56,48);c.scale(.9,.9);
+    // Give a small tile the largest unclipped version of the actual sprite.
+    // Raised heads need more top clearance than fixed support buildings.
+    const image=document.createElement('canvas'),size=def.tower?88:80;
+    image.width=image.height=size;const c=image.getContext('2d');c.translate(size/2,def.tower?53:42);
     const fake={type,def,level:branch?6:1,branch,x:0,y:0,hp:100,maxHp:100,angle:-Math.PI/2,col:0,row:0};
     const stats=branch?Object.assign({},def.stat(6),def.branch[branch].mod(def.stat(6),fake)):def.stat(1);
     BuildingArt.draw(c,fake,stats,0,0,{motion:false});
@@ -100,7 +103,179 @@ const UiArt = (() => {
     }
     c.save();c.translate(x,y);if(motion)c.rotate(Math.sin(time*2)*.06);c.drawImage(image,-19,-19,38,38);c.restore();
   }
+  // A single original illustrated frontispiece. Only local numbers and markup
+  // are interpolated: no external art, saved data, combat RNG or animation loop.
+  function rainyWindow() {
+    const strokes = (count, draw) => Array.from({length:count}, (_,i) => draw(i)).join('');
+    const wrapPath = (d, color, opacity, width = 1) =>
+      '<path d="'+d+'" fill="none" stroke="'+color+'" stroke-width="'+width+'" opacity="'+opacity+'"/>';
+    const pick = (i, m) => ((i * 127 + (i*i * 91) % 787 + 273) % m);
+    const panes = strokes(7, i => strokes(4, j =>
+      '<rect x="'+(16+i*22)+'" y="'+(12+j*19)+'" width="7" height="10" fill="'+
+        ((3*i+5*j)%13 === 0 ? '#f1c385' : (i+j)%4 ? '#376271' : '#223e50')+'"/>'));
+    const storm = strokes(3, k => wrapPath(strokes(44, i => {
+      const n=i+44*k, h=6+pick(n,21);
+      return 'M'+pick(n,459)+' '+pick(n*17,349)+'l-'+Math.ceil(h*.34)+' '+h;
+    }), '#ceeeed', [.12,.28,.4][k], [.7,.8,.9][k]));
+    const glass = strokes(24,i=>{
+      const x=pick(32*i+48,420),y=pick(19*i,300)+26;
+      return '<path d="M'+x+' '+y+'q2 4 0 5t0-5" fill="#a3d9e0" opacity=".53"/><path d="M'+x+' '+(y+4)+'h1" stroke="#e7ffff"/>';
+    });
+    const grain = strokes(2,k=>wrapPath(strokes(44,i=>
+      'M'+(pick(i*5+k,431)-10)+' '+(356+pick(i*17+k,75))+'h'+(4+pick(i,49))
+    ),k?'#ffe6a5':'#150f16',k ? .26 : .55,.7));
+    const pine = (x,y,scale) => '<g transform="translate('+x+' '+y+') scale('+scale+')" fill="#0b2130">'+
+      '<path d="M-2 0 0-135 3 0ZM0-145l-13 31 7-3-16 23 12-5-17 25 15-5-22 26 17-5-23 29 28-8-19 21 36-10 35 9-16-18 21 5-24-28 12 4-21-28 14 6-17-25 9 6-14-24 7 3Z"/></g>';
+    return `<svg class="night-plate" viewBox="0 0 440 510" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="nw-sky" x2="0" y2="1"><stop stop-color="#08121f"/><stop offset=".24" stop-color="#18374e"/><stop offset=".55" stop-color="#75b0b9"/><stop offset=".79" stop-color="#182632"/></linearGradient>
+        <linearGradient id="nw-veil" x2="0" y2="1"><stop stop-color="#081927"/><stop offset=".2" stop-color="#081b29" stop-opacity=".69"/><stop offset=".36" stop-color="#0e2638" stop-opacity="0"/><stop offset=".78" stop-color="#11232b" stop-opacity="0"/><stop offset=".91" stop-color="#091720" stop-opacity=".93"/><stop offset="1" stop-color="#07141e"/></linearGradient>
+        <radialGradient id="nw-moon"><stop stop-color="#eaffed" stop-opacity=".95"/><stop offset=".39" stop-color="#a6eeee" stop-opacity=".46"/><stop offset="1" stop-color="#8ec7ec" stop-opacity="0"/></radialGradient>
+        <radialGradient id="nw-light"><stop stop-color="#ffef91"/><stop offset=".23" stop-color="#ffb733" stop-opacity=".87"/><stop offset=".53" stop-color="#e58532" stop-opacity=".32"/><stop offset="1" stop-color="#e86b18" stop-opacity="0"/></radialGradient>
+        <radialGradient id="nw-glass" cx=".46" cy=".62" r=".7"><stop stop-color="#fffce0"/><stop offset=".4" stop-color="#ffda65"/><stop offset=".83" stop-color="#fb8b29" stop-opacity=".75"/><stop offset="1" stop-color="#bb5429" stop-opacity=".35"/></radialGradient>
+        <linearGradient id="nw-brass"><stop stop-color="#472720"/><stop offset=".13" stop-color="#bb6f30"/><stop offset=".26" stop-color="#f9d07e"/><stop offset=".35" stop-color="#af6934"/><stop offset=".65" stop-color="#6a3522"/><stop offset=".91" stop-color="#291a1d"/><stop offset="1" stop-color="#c9853c"/></linearGradient>
+        <linearGradient id="nw-ledge" x2="0" y2="1"><stop stop-color="#986143"/><stop offset=".18" stop-color="#413132"/><stop offset=".6" stop-color="#1e2228"/><stop offset="1" stop-color="#111e29"/></linearGradient>
+        <g id="nw-dorm"><path d="M0 0h170v90H0Z" fill="#143141"/><path d="M-8 3 16-15h132l27 18Z" fill="#0c2230"/><path d="M-8 3H175M10-11h143M10 8v79M163 8v79" fill="none" stroke="#55757a"/>${panes}</g>
+        <path id="nw-crown" d="M225 251q-7-4 1-8l13-5q7-9 12-11l2-14q32-6 64 0l2 14q5 2 12 11l13 5q8 4 1 8l-58 3Z"/>
+      </defs>
+      <path fill="url(#nw-sky)" d="M0 0h440v510H0Z"/>
+      <circle cx="110" cy="188" r="133" fill="url(#nw-moon)"/>
+      <circle cx="110" cy="188" r="29" fill="#e8f3da"/>
+      <path d="M0 165q23 4 49-5l40 5 23 8-28 2 46 4-78 2-52-2ZM37 196l72-7 35 2 22-7 65 6 48-2-21 8-90 7-44-5Zm118 18 110-12-33 9-40 5Z" fill="#427688" opacity=".63"/>
+      <path d="M0 212q24-7 62 1l67-8-44 9-55 3Zm154-63 54-8 17 2 62-22 69 3-54 7-52 19-37-2Z" fill="#cce6dc" opacity=".31"/>
+      <path d="M0 281 93 229 128 242 180 211 247 249 334 221 440 245V357H0Z" fill="#376072"/>
+      <path d="M0 294 60 274 90 280 129 253 149 267 219 237 252 254 333 247 390 253 440 242V359H0Z" fill="#285064"/>
+      <use href="#nw-dorm" transform="translate(154 275) scale(.74)" opacity=".79"/>
+      <path d="M130 281v-44l14-21 14 21v44Z" fill="#1d3948"/><path d="m128 237 16-28 15 28ZM139 222h8l-3-33Z" fill="#142b39"/>
+      <circle cx="144" cy="244" r="6.5" fill="#bbac7c"/><path d="M148 239 144 244l3 .4" fill="none" stroke="#173342" stroke-width="1.5"/>
+      <path d="M140 257v8m8-8v8" stroke="#87a1a3" stroke-width="3"/>
+      <use href="#nw-dorm" transform="translate(-12 274) scale(.97)"/><use href="#nw-dorm" transform="translate(307 263)"/>
+      ${pine(17,360,1.08)}${pine(51,361,.79)}${pine(80,358,.43)}${pine(179,366,.49)}${pine(402,358,1.29)}${pine(371,362,.67)}
+      <path d="M0 328Q90 347 204 308T440 306M0 335Q130 356 210 317T440 319" fill="none" stroke="#112a36" stroke-width="2"/>
+      ${storm}${glass}
+      <path d="M0 0h22v355H0Zm190 0h15v355h-15ZM0 128h440v10H0ZM404 0h36v359h-36Z" fill="#08161f"/>
+      <path d="M21 0v354m171-353v352m12-350v350m201-350v350M0 137h404M0 127h420" stroke="#799ca7" fill="none" opacity=".51" stroke-width="1.5"/>
+      <path d="M205 132h198v5l-198 4ZM204 146l21-9-22 155ZM25 142l17 2-22 154Z" fill="#a5d7e0" opacity=".11"/>
+      <path d="M0 0h67q-4 42-16 90T18 257v96H0ZM440 0H337q19 43 25 103t41 144q-18 32-22 114h59Z" fill="#0c1c2a"/>
+      <path d="M373 0q-19 81 30 231L395 95l24 155-7-136 21 97V0ZM0 35l1 204 21-141-3 67L59 0H28L10 129Z" fill="#183244"/>
+      <path d="M338 0q20 41 23 84t41 155m-1 13q-18 33-22 111" fill="none" stroke="#7191a0" stroke-opacity=".7" stroke-width="2"/>
+      <path d="M396 235q15 4 35-5v13q-21 10-32 5Z" fill="url(#nw-brass)"/>
+      <path d="M0 349h440v161H0Z" fill="url(#nw-ledge)"/><path d="M0 348H440M0 352H440" stroke="#bd9162"/>
+      <ellipse cx="276" cy="389" rx="194" ry="47" fill="url(#nw-light)"/>
+      ${grain}
+      <path d="M0 373h440M0 412h440" stroke="#13161b" stroke-width="2"/>
+      <path d="M0 375h440M0 414h440" stroke="#fbcc7e" stroke-opacity=".44"/>
+      <path d="M0 413l107-19 42 28-43 14H0Z" fill="#483c38"/><path d="m0 402 92-19 57 30-94 20H0Z" fill="#bd9766"/>
+      <path d="m0 395 91-18 52 31-96 17L0 409Z" fill="#273640"/><path d="m3 398 86-17 44 25-89 15Z" fill="#152632" stroke="#bf9b66"/>
+      <path d="m0 388 47-6 45 26-58 8L0 402Z" fill="#ad855f"/><path d="m4 391 39-6 42 21-50 7Z" fill="#e0c08a"/>
+      <path d="m19 394 21-3m-14 6 30-4m-25 7 20-3m-12 6 28-4" stroke="#795d4a"/>
+      <ellipse cx="285" cy="293" rx="188" ry="191" fill="url(#nw-light)"/>
+      <ellipse cx="279" cy="387" rx="84" ry="15" fill="#261b1c" opacity=".72"/>
+      <g stroke-linecap="round" stroke-linejoin="round">
+        <path d="M222 247C212 173 237 146 285 146s73 27 63 101" stroke="#17181d" stroke-width="9" fill="none"/>
+        <path d="M220 233C217 175 238 145 285 145s70 30 65 84" stroke="#b67944" stroke-width="3" fill="none"/>
+        <path d="M226 191q7-34 39-42" stroke="#e0ba79" stroke-width="2.5" fill="none"/>
+        <path d="M235 248q12 14 5 44t6 57q7 7 39 7t39-7q13-13 6-57t5-44Z" stroke="#ffe393" stroke-width="1.6" fill="url(#nw-glass)"/>
+        <path d="M249 259q4 14-3 39t7 41m64-10q5-28 0-43" fill="none" stroke="#fff6c9" stroke-width="4" opacity=".79"/>
+        <path d="M224 244q5 31-4 61t19 69m107-130q-5 31 4 61t-19 69" fill="none" stroke="#261c1c" stroke-width="14"/>
+        <path d="M222 244q5 31-4 61t19 69m107-130q-5 31 4 61t-19 69" fill="none" stroke="#86502d" stroke-width="6"/>
+        <path d="M226 247q5 29-3 61t18 61m101-122q-5 29 3 61t-18 61" fill="none" stroke="#ffd175" stroke-width="2.2"/>
+        <path d="M247 348h77m-93-91 102 85m4-85-101 85" stroke="#874523" stroke-width="2" opacity=".77"/>
+        <path d="M285 271q11 25 15 36t-3 20q-12 8-23 0t-4-23q-1 10 6 7t9-40Z" fill="#fffbe7"/>
+        <path d="M285 302q13 19 4 26t-11-5 7-21Z" fill="#fff3a2"/>
+        <path d="M274 328h22v7l11 5v9h-44v-9l11-5Z" fill="url(#nw-brass)" stroke="#8d5427"/>
+        <path d="M267 341h36m-27-10h18" stroke="#fff5bc" stroke-width="1.5"/>
+        <ellipse cx="285" cy="349" rx="47" ry="5" fill="#773b1b" stroke="#ffc571"/>
+        <path d="M239 349q46 6 92 0l5 13 7 6v14q-57 18-116 0v-14l7-6Z" fill="url(#nw-brass)" stroke="#342221" stroke-width="2"/>
+        <path d="M233 362q48 10 102 0m-103 10q49 10 108 1m-109 9q49 12 107 1" fill="none" stroke="#ffce79" stroke-width="1.6"/>
+        <path d="M236 359q42 10 97 0m-101 19q43 10 108 1" fill="none" stroke="#572316" stroke-width="3"/>
+        <circle cx="298" cy="369" r="9" fill="#321d18" stroke="#bd7742"/><circle cx="298" cy="369" r="6" fill="url(#nw-brass)"/>
+        <path d="m296 371 4-5" stroke="#362322" stroke-width="2"/>
+        <rect x="268" y="191" width="34" height="27" rx="4" fill="url(#nw-brass)" stroke="#42221b" stroke-width="2"/>
+        <circle cx="285" cy="186" r="11" fill="none" stroke="#21191b" stroke-width="6"/><circle cx="285" cy="186" r="11" fill="none" stroke="#b98748" stroke-width="2"/>
+        <path d="M264 205h42l14 12h-70Z" fill="url(#nw-brass)" stroke="#452921" stroke-width="2"/>
+        <use href="#nw-crown" fill="url(#nw-brass)" stroke="#3c241c" stroke-width="2.5"/>
+        <path d="M257 215q28-4 56 0m-61 11q31 5 66 0m-81 12q41 8 96 0m-108 10q55 7 120 0" fill="none" stroke="#fac46d" stroke-width="1.5"/>
+        ${strokes(7,i=>'<path d="M'+(259+8*i)+' 218v5" stroke="#301e1b" stroke-width="3"/>')}
+        <path d="M253 228q23 5 63 0m-80 13q49 7 97 0" fill="none" stroke="#291c1b" stroke-width="2.5"/>
+        <path d="M230 253q46 6 109 0" stroke="#ffde8b" stroke-width="3" fill="none"/>
+      </g>
+      <!-- A folded cat on the sill, cut from a page of the notebook. -->
+      <ellipse cx="136" cy="393" rx="70" ry="6" opacity=".45" fill="#16212b"/>
+      <path d="m126 392-31-9-17-21 5-12 5 15 21 10Z" fill="#987961"/>
+      <path d="m108 392 15-45 32 4 23 39Z" fill="#e9bd75"/><path d="m108 392 16-44 16 17 6 26Z" fill="#a07b58"/>
+      <path d="m120 352-11-17 5-24 18 12 19-2 16-14 6 33-21 18Z" fill="#ffe9b1"/>
+      <path d="m109 335 5-24 18 12-9 19 29 16-32-6Z" fill="#ba9565"/>
+      <path d="m117 318 9 7-10 4Zm48-4-9 10 10 4Z" fill="#905947"/>
+      <path d="m128 333 8 3m21-2 8-4m-19 10 4-1" fill="none" stroke="#57352d" stroke-width="2.5"/>
+      <path d="m139 358 13 1 7 15-14-5Z" fill="#ba5645"/>
+      <path d="m139 365 6 25 17-3-10-24Z" fill="#ffe2a3"/>
+      <path d="M343 400l55-27 42 4v39l-76 8Z" fill="#20333d" stroke="#bb8e55"/>
+      <path d="M359 401l38-19 44 5m-76 18 32-17 25 3" stroke="#ca9d61" fill="none" opacity=".64"/>
+      <!-- An overturned enamel cup on the sill; the tiny gap in the rim
+           echoes the close-up without printing the note or its meaning. -->
+      <defs>
+        <linearGradient id="nw-enamel">
+          <stop stop-color="#e9b365"/><stop offset=".18" stop-color="#ffe5a8"/>
+          <stop offset=".36" stop-color="#eedbb0"/><stop offset=".69" stop-color="#a7b7b0"/>
+          <stop offset=".88" stop-color="#69858b"/><stop offset="1" stop-color="#8ca5a1"/>
+        </linearGradient>
+      </defs>
+      <g stroke-linejoin="round">
+        <ellipse cx="391" cy="399" rx="42" ry="8" fill="#071822" opacity=".78"/>
+        <path d="M355 397 388 382 420 398 381 412Z" fill="#e6c48a" stroke="#916547"/>
+        <ellipse cx="390" cy="396" rx="30" ry="5" fill="#3d3128" opacity=".8"/>
+        <path d="M408 366c23-10 24 20 1 18" fill="none" stroke="#273d47" stroke-width="8"/>
+        <path d="M408 366c23-10 24 20 1 18" fill="none" stroke="#91a9a5" stroke-width="5"/>
+        <path d="M412 364q12-3 12 6" fill="none" stroke="#ead8b5" stroke-width="1.5"/>
+        <path d="M366 357Q366 353 387 353T408 357L411 394Q387 401 363 394Z" fill="url(#nw-enamel)" stroke="#3e4340" stroke-width="1.6"/>
+        <ellipse cx="387" cy="357" rx="21" ry="4.5" fill="#ded0af" stroke="#ffe2a1" stroke-width="1.5"/>
+        <ellipse cx="387" cy="357" rx="16.5" ry="2.6" fill="#988667"/>
+        <path d="M370 364 368 389M374 366 373 381" fill="none" stroke="#fff3c4" stroke-width="2" opacity=".78"/>
+        <path d="M362 391q10 3 18 3l3 4 4-4q13 0 25-3v5q-25 8-50 0Z" fill="#245272" stroke="#193346" stroke-width="1.2"/>
+        <path d="M363 392q8 2 16 2m9 1q13 0 21-3" stroke="#8cd0e7" stroke-width="1.3" fill="none"/>
+        <path d="m380 394 3-4 5 5-5 3Z" fill="#675446"/>
+      </g>
+      <path d="M0 0h440v510H0Z" fill="url(#nw-veil)"/>
+    </svg>`;
+  }
+  // Touch and desktop read the same chapter. This is an edge-triggered
+  // style update, never a frame-by-frame DOM query or a new HUD hit target.
+  let lastInk=null,lastCritical=false;
+  function battleInk(phase,critical){
+    if(phase===lastInk&&critical===lastCritical)return;
+    for(const id of ['hud','phoneHud']){
+      const rail=document.getElementById(id);
+      if(!rail)continue;
+      if(phase!==lastInk)rail.dataset.nightPhase=phase;
+      if(!lastInk||critical!==lastCritical)rail.dataset.bedCritical=String(critical);
+    }
+    lastInk=phase;lastCritical=critical;
+  }
+  // Keep the actual live forecast, not a second copy. At portrait scale a
+  // 12 px caption on the canvas would shrink to 3 px; the native rail has
+  // room below the map and does not move its 40 touch targets.
+  let forecastMounted=false;
+  function mountForecast(){
+    if(forecastMounted||typeof matchMedia!=='function'||typeof MutationObserver==='undefined')return;
+    const guide=document.getElementById('phoneGuide'),box=document.getElementById('wavePreview');
+    const bar=document.getElementById('bossBar');
+    if(!guide||!box||!bar)return;
+    const orientation=matchMedia('(orientation: portrait)');
+    const place=()=>{
+      const native=orientation.matches&&document.body.classList.contains('phone-playing');
+      if(native&&box.parentNode!==guide)guide.appendChild(box);
+      else if(!native&&box.parentNode===guide)bar.after(box);
+    };
+    new MutationObserver(place).observe(document.body,{attributes:true,attributeFilter:['class']});
+    if(orientation.addEventListener)orientation.addEventListener('change',place);
+    else window.addEventListener('resize',place);
+    forecastMounted=true;place();
+  }
   function decorate(){
+    mountForecast();
+    const header=document.querySelector('.home-header');
+    if(header&&!header.querySelector('.night-plate'))header.insertAdjacentHTML('afterbegin', rainyWindow());
     const buttons={btnSkip:'arrow',btnSkip2:'arrow',btnTech:'research',btnTech2:'research',btnAch:'trophy',btnLot:'chest',btnLot2:'chest',btnHelp:'book',btnHelp2:'book',btnRune:'gem',btnQuest:'archive',btnSave:'save',btnSaveMgr:'save',btnUpAll:'arrow',btnUpTower:'target',btnMaxSel:'arrow',btnMaxAll:'arrow'};
     for(const [id,key]of Object.entries(buttons)){
       const el=document.getElementById(id);if(!el||el.dataset.inkIcon)continue;
@@ -114,7 +289,9 @@ const UiArt = (() => {
     document.querySelectorAll('#hud > .stat > i').forEach((el,i)=>{if(resource[i]&&!el.dataset.inkIcon){el.innerHTML=icon(resource[i]);el.dataset.inkIcon='true';}});
     const logo=document.querySelector('#hud .logo');if(logo&&!logo.dataset.inkIcon){logo.innerHTML=icon('lantern')+'<span>守灯人</span>';logo.dataset.inkIcon='true';}
     const title=document.querySelector('.home-brand h1');if(title&&!title.querySelector('svg'))title.insertAdjacentHTML('afterbegin',icon('lantern','title-lantern'));
+    const coin=document.querySelector('.home-currency .mg');
+    if(coin&&!coin.querySelector('svg')&&coin.firstChild?.nodeType===3){coin.firstChild.textContent='';coin.insertAdjacentHTML('afterbegin',icon('coin'));}
     const lottery=document.querySelector('.lotmachine');if(lottery&&!lottery.querySelector('svg'))lottery.innerHTML=icon('chest');
   }
-  return {icon,building,enemy,character,companion,decorate,stats:()=>({thumbnails:thumbnails.size,glyphs:glyphs.size,portraits:portraits.size})};
+  return {icon,building,enemy,character,companion,decorate,battleInk,stats:()=>({thumbnails:thumbnails.size,glyphs:glyphs.size,portraits:portraits.size})};
 })();

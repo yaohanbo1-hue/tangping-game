@@ -26,7 +26,7 @@ function wav(channels,rate){
       await page.keyboard.press('End');assert.equal(await page.evaluate(()=>SFX.masterVolume),1);
       await page.locator('#graphicsQuality').selectOption('low');await page.reload();
       assert.equal(await page.evaluate(()=>Graphics.level),'low','quality survives reload');
-      await page.locator('[data-experience="combat"]').tap();await page.locator('#phoneMenuStart').tap();
+      await page.locator('[data-experience="combat"]').tap();await page.locator('#phoneMenuStart').tap();await page.locator('#tutorialSkip').tap();
       const capability=await page.evaluate(()=>({live:typeof(window.AudioContext||window.webkitAudioContext),offline:typeof(window.OfflineAudioContext||window.webkitOfflineAudioContext)}));
       if(capability.live==='function')await page.waitForFunction(()=>SFX.ctx && SFX.ctx.state==='running',null,{timeout:10000});
       await page.evaluate(()=>{paused=true;});

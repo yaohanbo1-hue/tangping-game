@@ -4,9 +4,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createGame } = require('./runtime');
 
-function campaign({ seed = 20261106, difficulty = 'normal', profile = 'balanced', maxWave = 60, seconds = 7200, log = false, watchChoices = false } = {}) {
+function campaign({ seed = 20261106, difficulty = 'normal', profile = 'balanced', maxWave = 60, seconds = 7200, log = false, watchChoices = false,
+  mode='limited', experience='combat', responses={}, onCheckpoint=null } = {}) {
   const game = createGame(seed);
-  game.run(`newGame(); G.experience='combat'; G.diffKey=${JSON.stringify(difficulty)};
+  game.run(`newGame(); G.experience=${JSON.stringify(experience)}; G.mode=${JSON.stringify(mode)}; G.diffKey=${JSON.stringify(difficulty)};
     G.prepTimer*=diffCfg().prepMul; G.prepTotal=G.prepTimer; paused=false;
     globalThis.policyProfile=${JSON.stringify(profile)};
     globalThis.policyWatch=${JSON.stringify(watchChoices)};globalThis.policyWatchLog=[];
@@ -39,7 +40,7 @@ function campaign({ seed = 20261106, difficulty = 'normal', profile = 'balanced'
           const choices=offer.choices.filter(c=>c.id!=='pass'&&!c.disabled);
           const preferred=Math.floor((G.wave-2)/4)%2?'venture':'prepare';
           const choice=choices.find(c=>c.id===preferred)||choices[0]||offer.choices.find(c=>c.id==='pass');
-          if(choice&&NightWatch.choose(choice.id))policyWatchLog.push({wave:G.wave,nextWave:offer.nextWave,title:offer.title,choice:choice.id,cost:choice.cost,reward:choice.reward});
+          if(choice&&NightWatch.choose(choice.id))policyWatchLog.push({wave:G.wave,nextWave:offer.nextWave,title:offer.title,choice:choice.id});
         }
       }
       const alive=G.enemies.filter(e=>!e.dead), boss=alive.some(e=>e.boss);
@@ -86,8 +87,23 @@ function campaign({ seed = 20261106, difficulty = 'normal', profile = 'balanced'
         if(ensureRuneSlots(b).some(r=>!r) && socketRune(b,G.runeBag[0].id)) policyActions.rune++;
       }
     }
+    // Story trials use the game's actual manual choice and continuation hooks.
+    // Respond at most once per frame, never by overriding a pause or an event.
+    globalThis.policyDialogs=[];
+    const policyResponses=${JSON.stringify(responses)};
+    if(G.experience==='story')initDreamUI();
     globalThis.policyTick=function() {
-      if(G.over || paused) return;
+      if(G.over)return;
+      if(G.experience==='story' && currentStory && $('storyDialog').style.display==='flex'){
+        const data=currentStory, key=StoryFlow.key(data);
+        if(storyTyping)$('storyText').onclick();
+        const choice=data.choices?.length ? (policyResponses[data.wave] ?? StoryFlow.defaults[data.wave] ?? 0) : null;
+        if(choice!==null)_applyStoryChoice(data.choices[choice]||data.choices[0],data);
+        policyDialogs.push({key,wave:G.wave,choice});
+        $('storyNext').onclick();
+        return;
+      }
+      if(paused) return;
       policyClock+=1/60; statFrame++;
       if(policyClock>=policyNext) {policyNext=policyClock+(policyProfile==='relaxed'?2.5:1);policyAct();}
       step(1/60);
@@ -108,7 +124,11 @@ function campaign({ seed = 20261106, difficulty = 'normal', profile = 'balanced'
     tick(); game.advance(1000/60);
     if(i%60!==0) continue;
     const state=inspect();
-    if(state.samples!==last) {last=state.samples;if(log) console.log(JSON.stringify(game.run('policySamples[policySamples.length-1]')));}
+    if(state.samples!==last) {
+      last=state.samples;
+      if(log) console.log(JSON.stringify(game.run('policySamples[policySamples.length-1]')));
+      if(onCheckpoint)onCheckpoint(game,state);
+    }
     if(game.errors.length) {stop='runtime-error';break;}
     if(state.over) {stop=state.state;break;}
     if(state.wave>maxWave) {stop='wave-limit';break;}
@@ -119,7 +139,10 @@ function campaign({ seed = 20261106, difficulty = 'normal', profile = 'balanced'
     samples:policySamples,bosses:policyBosses,endingIds:META.endingIds,admin:G.admin,prizes:G.prize,lotteryRolls:G.lot.n,
     buffs:{fate:G.fate,tech:G.tech},topTowers:G.buildings.filter(b=>b.def.tower).map(b=>({type:b.type,level:b.level,branch:b.branch,
       stats:bstat(b),damageMul:towerDmgMul(b),rateMul:towerRateMul()*towerRateMulOn(b),runes:b.runes})).slice(0,5)})`);
-  return {seed,difficulty,profile,stop,videos:game.videos,errors:game.errors,...result,...(watchChoices?{watchLog:game.run('policyWatchLog')}:{} )};
+  return {seed,difficulty,profile,mode,experience,stop,videos:game.videos,errors:game.errors,...result,
+    ...game.run('({state:G.state,rebuilds:G.rebuilds||0,cleared:G.cleared||0,paused,runs:META.runs,history:META.runHistory.length})'),
+    ...(experience==='story'?{dialogs:game.run('policyDialogs')}:{}),
+    ...(watchChoices?{watchLog:game.run('policyWatchLog')}:{} )};
 }
 if(require.main===module) {
   const arg=k=>{const a=process.argv.find(a=>a.startsWith('--'+k+'='));return a && a.split('=')[1];};

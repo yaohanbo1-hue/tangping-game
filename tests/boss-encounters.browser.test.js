@@ -10,7 +10,7 @@ const server=http.createServer((req,res)=>{const file=path.resolve(root,'.'+(req
   try{
     const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true}),errors=[],rows=[];
     page.on('pageerror',e=>errors.push(e.message));await page.goto('http://127.0.0.1:'+server.address().port);
-    await page.locator('[data-experience="combat"]').tap();await page.locator('#phoneMenuStart').tap();
+    await page.locator('[data-experience="combat"]').tap();await page.locator('#phoneMenuStart').tap();await page.locator('#tutorialSkip').tap();
     for(const key of ['lord','abyss','machine','void','final']){
       await page.evaluate(()=>TouchControls.closeSheet());
       const fixture=await page.evaluate(key=>{

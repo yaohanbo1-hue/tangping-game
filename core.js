@@ -249,16 +249,17 @@ const finalWave = () => (G && G.winWave ? G.winWave : FINAL_WAVE);
 function placeBuildingAt(type, level) {
   for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
     if (!G.grid[r * COLS + c] && !inBed(c, r)) {
-      G.gold += BUILD_DEFS[type].cost.gold;
-      G.waveSpentGold -= BUILD_DEFS[type].cost.gold;   // 赠礼不算本波花费（与 tryBuild 的记账对冲）
+      const cost = G.admin ? 0 : BUILD_DEFS[type].cost.gold;
+      G.gold += cost;
+      G.waveSpentGold -= cost;   // 赠礼不算本波花费（与 tryBuild 的记账对冲）
       if (tryBuild(type, c, r)) {
         const b = G.buildings[G.buildings.length - 1];
         setBuildingLevel(b, level || 1);
         addText(b.x, b.y - 34, '🎁 开局赠礼', '#ffd166', true);
         return b;
       }
-      G.gold -= BUILD_DEFS[type].cost.gold;
-      G.waveSpentGold += BUILD_DEFS[type].cost.gold;   // 建造失败，把对冲撤回
+      G.gold -= cost;
+      G.waveSpentGold += cost;   // 建造失败，把对冲撤回
     }
   }
   return null;
@@ -276,17 +277,35 @@ function placeBuildingAt(type, level) {
 const storyHpMul = () => ((G.fate && G.fate.hpMul) || 1) * ((G.fateWave && G.fateWave.hpMul) || 1);
 const prizeHpMul = () => (G && G.prize && G.prize.hp) || 1;
 const buildingHpMul = () => techVal('structure', 0.12) * techVal('vitality', 0.10) * techVal('fortress', 0.50) * prizeHpMul() * storyHpMul();
+// 只读取已结算的战斗收集目标；不重发奖励，不把建筑加成套到门和床。
+function questBuildingHpMul() {
+  const chapters = G.quest?.chapters;
+  let mul = 1;
+  if (chapters && typeof QUEST_CHAPTERS !== 'undefined') {
+    for (const q of QUEST_CHAPTERS) {
+      if (q.objective?.hp && chapters[q.id]?.done === true) mul *= 1 + q.objective.hp;
+    }
+  }
+  return mul;
+}
 /** 建筑最大生命：def + 等级 + 是否已转职 */
 function buildingMaxHp(def, level, branch) {
-  return def.hp * (1 + (Math.max(1, level) - 1) * 0.35) * buildingHpMul() * (branch ? 1.3 : 1);
+  return def.hp * (1 + (Math.max(1, level) - 1) * 0.35) * buildingHpMul() * (branch ? 1.3 : 1) * questBuildingHpMul();
+}
+// A trial's defense rules apply consistently at start, upgrade, reward,
+// and after loading the same custom rules. Outside trials the multiplier is 1.
+function trialDefenseMul(key) {
+  if (!G?.trialId) return 1;
+  const trial = POSTGAME_TRIALS.find(t => t.id === G.trialId);
+  return trial?.[key] ?? 1;
 }
 /** 铁门最大生命：等级 */
 function doorMaxHp(lv) {
-  return (420 + 200 * (Math.max(1, lv) - 1)) * techVal('ironwall', 0.15) * techVal('fortress', 0.50) * prizeHpMul() * storyHpMul() * LotteryRewards.defenseMul();
+  return (420 + 200 * (Math.max(1, lv) - 1)) * techVal('ironwall', 0.15) * techVal('fortress', 0.50) * prizeHpMul() * storyHpMul() * LotteryRewards.defenseMul() * trialDefenseMul('doorHpMul');
 }
 /** 床铺最大生命：等级 */
 function bedMaxHp(lv) {
-  return (420 + 95 * (Math.max(1, lv) - 1)) * techVal('fortress', 0.50) * prizeHpMul() * storyHpMul() * LotteryRewards.defenseMul() + ((G.fate && G.fate.shield) || 0);
+  return ((420 + 95 * (Math.max(1, lv) - 1)) * techVal('fortress', 0.50) * prizeHpMul() * storyHpMul() * LotteryRewards.defenseMul() + ((G.fate && G.fate.shield) || 0)) * trialDefenseMul('bedHpMul');
 }
 function setBuildingLevel(b, lv) {
   b.level = Math.max(1, Math.min(b.def.maxLv || 50, lv));
@@ -318,8 +337,12 @@ function applyEquippedPrizes(options) {
       if (META.inv[k] <= 0) delete META.inv[k];
     }
   });
-  const hp = G.prize.hp || 1;
-  if (hp !== 1) { G.doors.forEach(d => { d.maxHp *= hp; d.hp = d.maxHp; }); G.bed.maxHp *= hp; G.bed.hp = G.bed.maxHp; }
+  // 礼物应用顺序不能影响开局血量：前面的升级可能已计入加固，也可能早于加固。
+  if (G.prize.hp) {
+    G.doors.forEach(d => setDoorLevel(d, d.lv));
+    setBedLevel(G.bed.lv);
+    G.buildings.forEach(b => setBuildingLevel(b, b.level));
+  }
   saveMeta();                              // 库存已变，立即持久化
   return list;
 }
@@ -361,6 +384,7 @@ function jumpToWave(n) {
   if (!G || !G.admin) return false;
   n = Math.max(1, Math.min(999, n | 0));
   G.enemies = []; G.spawnQueue = []; G.bossQueue = []; G.effects = [];
+  G.finalTransition = null; // 同局管理员跳波也须撤销上一场终局的延时回调
   G.resumeWave = false;   // 跳波是新开波：清掉读档留下的「重开本波」标记，否则 startWave 不自增波次
   G.wave = n - 1;
   startWave();
@@ -389,7 +413,7 @@ function newGame(loadFrom) {
     bed: { hp: 420, maxHp: 420, lv: 1, shield: 0, shieldMax: 0 },
     grow: 0, growTimer: 0,
     buff: { overclock: 0, freeze: 0, goldBoost: 0, dmgBoost: 0 },
-    // 剧情/旋律带来的命运加成：fate = 本局永久，fateWave = 仅本波，melodyBuff = 限波次
+    // 战斗委托和旧档保留的加成：fate = 本局永久，fateWave = 仅本波，melodyBuff = 限波次
     fate: { dmg: 0, rate: 0, def: 0, crit: 0, critDmg: 0, notes: [], shield: 0, immune: false, bedRegen: 0, autoRebuild: 0, noSummonWave: false },
     fateWave: { dmg: 0, rate: 0, def: 0, crit: 0, critDmg: 0 },
     affection: {}, melodyBuff: null, bossStageRewards: {}, bossSpawnSerial: 0,
@@ -418,6 +442,8 @@ function newGame(loadFrom) {
   if (typeof HiddenSecrets !== 'undefined') HiddenSecrets.init();
   if (loadFrom) applySave(loadFrom);
   else setTip('点击左侧建筑卡片，再点击房间空位建造。先放「金币矿机」和「发电机」！', 8);
+  // 完整恢复进度后再同步深层横幅；新局或浅层存档也要清除旧遮罩。
+  if (typeof DeepDream !== 'undefined' && typeof updateDeepHUD === 'function') updateDeepHUD();
 }
 const techVal = (k, per) => 1 + G.tech[k] * per;
 /* ------------------------------------------------------------------
@@ -680,8 +706,10 @@ function tryBuild(key, c, r) {
   if (!def || c < 0 || c >= COLS || r < 0 || r >= ROWS) return false;
   if (G.grid[r * COLS + c]) return false;
   if (!G.admin && G.gold < def.cost.gold) { SFX.err(); setTip('资源不足：需要 ' + fmt(def.cost.gold) + ' 金币'); return false; }
-  G.gold -= def.cost.gold;
-  G.waveSpentGold += def.cost.gold;
+  if (!G.admin) {
+    G.gold -= def.cost.gold;
+    G.waveSpentGold += def.cost.gold;
+  }
   const p = cellCenter(c, r);
   const b = {
     type: key, def, level: 1, col: c, row: r, x: p.x, y: p.y,
@@ -732,10 +760,11 @@ function tryBranch(b, which) {
 function sellBuilding(b) {
   const idx=G.buildings.indexOf(b);
   if(idx<0)return;
-  const back = Math.round(b.invested * SELL_RATE);
+  // invested 仍记录标价供性价比面板参考，免费造/升不可变成退款。
+  const back = G.admin ? 0 : Math.round(b.invested * SELL_RATE);
   G.gold += back;
   G.waveSpentGold -= back;   // 出售退款视作负花费，读档回滚时保留
-  recycleRunes(b, '出售');
+  recycleRunes(b, G.admin ? '拆除' : '出售');
   G.grid[b.row * COLS + b.col] = null;
   G.buildings.splice(idx, 1);
   EnemyParasite.releaseBuilding(b);
@@ -744,7 +773,7 @@ function sellBuilding(b) {
   // 出售金币粒子爆发
   spawnParts(b.x, b.y, 20, '#ffd166', 3.5, 0.9); // 金色粒子
   spawnParts(b.x, b.y, 8, '#fff', 2, 0.4); // 白色核心
-  addText(b.x, b.y, '+' + back, '#ffd166');
+  addText(b.x, b.y, G.admin ? '已拆除' : '+' + back, '#ffd166');
   shakeBy(2);
   G.resDirty = true;
 }
@@ -786,11 +815,15 @@ function addText(x, y, t, color = '#fff', big = false) {
   }
   G.texts.push({ x: x + PresentationRandom.range(-8, 8), y, t, color, life: big ? 1.5 : 0.9, max: big ? 1.5 : 0.9, big });
 }
+function isBeamEffect(e) { return e.type === 'laser' || e.type === 'arc' || e.type === 'impact'; }
 function addEffect(e) {
   // These three effects carry no damage or warning logic. Curse fields and
   // other gameplay effects must always reach updateEffects, even at low quality.
-  if (['laser','arc','impact'].includes(e.type) &&
-      G.effects.filter(f=>['laser','arc','impact'].includes(f.type)).length >= Graphics.profile.beams) return;
+  if (isBeamEffect(e) && G.effects.length >= Graphics.profile.beams) {
+    let remaining = Graphics.profile.beams;
+    if (!remaining) return;
+    for (const fx of G.effects) if (isBeamEffect(fx) && --remaining === 0) return;
+  }
   G.effects.push(e);
 }
 function emitHitFx(enemy,source) {
@@ -810,7 +843,9 @@ function updateEconomy(dt) {
   CombatTelemetry.resetShieldOwners();
   G.bed.shieldMax = 0;
   G.doors.forEach(d => { d.shieldMax = 0; });
-  G.buildings.forEach(o => { o.shieldMax = 0; });
+  // 要塞化只给建筑提供可再生的护盾容量。与核心、维修台同取最高，不叠加、不瞬间回满。
+  const fortifyRate = Math.min(TECH_DEFS.fortify.max, Math.max(0, G.tech.fortify | 0)) * 0.03;
+  G.buildings.forEach(o => { o.shieldMax = fortifyRate ? o.maxHp * fortifyRate : 0; });
   // 先重算全部护盾上限、再结算治疗/回盾：否则维修台的 shieldHeal 会受建筑数组顺序影响，
   // 护盾塔排在后面时本帧读到的 o.shieldMax 还是 0，回盾时灵时不灵
   G.buildings.forEach(b => {
@@ -824,6 +859,8 @@ function updateEconomy(dt) {
     }
   });
   G.buildings.forEach(b => {
+    // 更强的护盾来源消失后，不能借要塞化保留超出本帧上限的盾值。
+    if (fortifyRate && b.shield > b.shieldMax) b.shield = b.shieldMax;
     const s = bstat(b);
     if (b.type === 'repair' || s.heal) {
       G.doors.forEach(d => { if (Math.abs(d.y - b.y) < 130 && dist({ x: WALL_X, y: d.y }, b) <= s.range + 90) healTarget(d, s.heal * dt,b); });
@@ -844,155 +881,6 @@ function updateEconomy(dt) {
 }
 function setShieldCapacity(target,capacity,source) { CombatTelemetry.shield(target,capacity,source);target.shieldMax=Math.max(target.shieldMax,capacity); }
 function healTarget(t, v, source) { if (t.hp < t.maxHp) { const before=t.hp;t.hp = Math.min(t.maxHp, t.hp + v);CombatTelemetry.add(source,'healed',t.hp-before);return true; } return false; }
-/**
- * 剧情承诺的统一解释器
- * 剧情里写下的每一条选择/理解奖励都通过这里结算，避免「说了给却没给」的冲突。
- * 无法量化的标记会写进命运印记（G.fate.notes）并同步到梦境日记，绝不明着骗玩家。
- *
- * @param {string} text - 来自 story.js 的效果文案
- * @param {object} [ctx] - 上下文（如 { speaker: '林小夏' }），可选
- * @returns {{ got: string[], notes: string[] }}
- */
-function applyStoryEffect(text, ctx) {
-  const got = [], notes = [];
-  if (!text) return { got, notes };
-  const t = String(text);
-  const waveScoped = /本波/.test(t);           // 只在当前波生效
-  const bucket = waveScoped ? G.fateWave : G.fate;
-  const durLabel = waveScoped ? '本波' : '本局';
-
-  // 1) 金币 / 灵魂 / 电量（「+ N 灵魂」这类不带“获得”的写法也要认）
-  // 剧情/委托奖励是一次性收入：按赠礼记成负花费，读档回滚本波收益时不会把它们一起滚掉
-  const gold = t.match(/获得\s*(\d+)\s*金币/) || t.match(/\+\s*(\d+)\s*金币/);
-  if (gold) { G.gold += +gold[1]; G.waveSpentGold -= +gold[1]; got.push('+' + gold[1] + '💰'); }
-  const soul = t.match(/获得\s*(\d+)\s*灵魂/) || t.match(/\+\s*(\d+)\s*灵魂/);
-  if (soul) { G.souls += +soul[1]; G.waveSpentSouls -= +soul[1]; got.push('+' + soul[1] + '🔮'); }
-  const power = t.match(/(?:获得\s*)?(\d+)\s*电量/);
-  if (power) { G.power += +power[1]; got.push('+' + power[1] + '⚡'); }
-  const goldMul = t.match(/金币(获取|收益)\s*\+(\d+)%/);
-  if (goldMul) {
-    // 按文案标注区分持续时间：本波的进 buff（endWave 清除），本局的进 fate（旧实现恒 ×2 且只持续一波）
-    const v = +goldMul[2] / 100;
-    if (waveScoped) G.buff.goldBoost = Math.max(G.buff.goldBoost || 0, v);
-    else G.fate.goldBoost = Math.max(G.fate.goldBoost || 0, v);
-    got.push('金币产出 +' + goldMul[2] + '%' + durLabel);
-  }
-
-  // 2) 百分比加成：伤害 / 射速 / 防御 / 暴击 / 全属性
-  const all = t.match(/全属性\s*\+(\d+)%/) || t.match(/全属性提升\s*(\d+)%/);
-  if (all) {
-    const v = +all[1] / 100;
-    bucket.hpMul = (bucket.hpMul || 1) * (1 + v);
-    bucket.dmg += v; bucket.rate += v; bucket.def += v; bucket.crit += v * 0.5;
-    G.bed.maxHp *= 1 + v; G.bed.hp *= 1 + v;
-    G.doors.forEach(d => { d.maxHp *= 1 + v; d.hp *= 1 + v; });
-    G.buildings.forEach(b => { b.maxHp *= 1 + v; b.hp *= 1 + v; });
-    got.push('全属性 +' + all[1] + '%（含生命）' + durLabel);
-  } else {
-    const dmg = t.match(/(?:炮塔|全炮塔|所有炮塔|攻击力)([^%]{0,8}?)\+(\d+)%/);
-    // 排除项只看关键词与加成之间的那段：「全炮塔暴击率 +15%」不能被当成炮塔伤害再吃一遍
-    if (dmg && !/射速|射程|暴击/.test(dmg[1])) { bucket.dmg += +dmg[2] / 100; got.push('炮塔伤害 +' + dmg[2] + '%' + durLabel); }
-  }
-  const allDmg = t.match(/(所有|全部|全体)伤害\s*\+(\d+)%/);
-  if (allDmg) { bucket.dmg += +allDmg[2] / 100; got.push('所有伤害 +' + allDmg[2] + '%' + durLabel); }
-  const range = t.match(/射程[^%]{0,6}?\+(\d+)%/);
-  if (range) { bucket.range = (bucket.range || 0) + +range[1] / 100; got.push('炮塔射程 +' + range[1] + '%' + durLabel); }
-  const rate = t.match(/射速[^%]{0,6}?\+(\d+)%/) || t.match(/攻速[^%]{0,6}?\+(\d+)%/);
-  if (rate) { bucket.rate += +rate[1] / 100; got.push('炮塔射速 +' + rate[1] + '%' + durLabel); }
-  const bhp = t.match(/(所有|全部|全体)?(建筑|设施)[^%]{0,4}?生命[^%]{0,4}?\+(\d+)%/);
-  if (bhp) {
-    const v = +bhp[3] / 100;
-    G.buildings.forEach(b => { b.maxHp *= 1 + v; b.hp *= 1 + v; });
-    got.push('建筑生命 +' + bhp[3] + '%' + durLabel);
-  }
-  const def = t.match(/(?:防御|护甲)[^%]{0,6}?\+(\d+)%/);
-  if (def && !/射速/.test(t)) { bucket.def += +def[1] / 100; got.push('建筑防御 +' + def[1] + '%' + durLabel); }
-  const crit = t.match(/暴击率\s*\+(\d+)%/);
-  if (crit) { bucket.crit += +crit[1] / 100; got.push('暴击率 +' + crit[1] + '%' + durLabel); }
-  const critDmg = t.match(/暴击伤害\s*\+(\d+)%/);
-  if (critDmg) { bucket.critDmg = (bucket.critDmg || 0) + +critDmg[1] / 100; got.push('暴击伤害 +' + critDmg[1] + '%' + durLabel); }
-
-  // 3) 回复类
-  if (/床铺?[^，。]{0,6}(满血|恢复至满|回复至满)|床铺回满|全回复|完全恢复|满血复活/.test(t)) {
-    G.bed.hp = G.bed.maxHp;
-    got.push('床铺回满');
-  } else if (/床铺|回复|恢复/.test(t)) {
-    const pct = t.match(/回复\s*(\d+)%/) || t.match(/恢复\s*(\d+)%/);
-    const flat = t.match(/回复\s*(\d+)\s*点/) || t.match(/每秒恢复\s*(\d+)\s*点/);
-    if (/每秒恢复\s*(\d+)\s*点/.test(t)) {
-      const v = +t.match(/每秒恢复\s*(\d+)\s*点/)[1];
-      G.fate.bedRegen = (G.fate.bedRegen || 0) + v; got.push('床铺每秒 +' + v + ' 生命（本局）');
-    } else if (pct) {
-      G.bed.hp = Math.min(G.bed.maxHp, G.bed.hp + G.bed.maxHp * (+pct[1] / 100)); got.push('床铺回复 ' + pct[1] + '%');
-    } else if (flat) {
-      G.bed.hp = Math.min(G.bed.maxHp, G.bed.hp + (+flat[1])); got.push('床铺回复 ' + flat[1] + ' 生命');
-    }
-  }
-
-  // 4) 记忆碎片
-  if (/碎片/.test(t) && typeof DreamFragments !== 'undefined') {
-    const rarity = /传说/.test(t) ? 'legendary' : /史诗/.test(t) ? 'epic' : /稀有/.test(t) ? 'rare' : 'common';
-    const f = DreamFragments.grantRandomFragment(rarity);
-    if (f) got.push('碎片「' + f.name + '」');
-  }
-
-  // 5) 特殊机制
-  // 「免疫所有控制效果」这类写法也要认（旧正则漏掉，第 55 波关键选项奖励丢失）
-  if (/免疫/.test(t) && /(控制|恐惧|眩晕|减益|负面)/.test(t)) { G.fate.immune = true; got.push('免疫控制（本局）'); }
-  if (/永久护盾|护盾\s*\+(\d+)/.test(t)) {
-    const sh = t.match(/护盾\s*\+(\d+)/);
-    const v = sh ? +sh[1] : 300;
-    G.fate.shield = (G.fate.shield || 0) + v;
-    G.bed.maxHp += v; G.bed.hp += v;
-    got.push('永久护盾 +' + v);
-  }
-  if (/自动重建/.test(t)) { G.fate.autoRebuild = Math.max(G.fate.autoRebuild || 0, 0.2); got.push('建筑自动重建 20%（本局）'); }
-  if (/不再召唤额外敌人|停止召唤/.test(t)) { G.buff.noSummon = true; got.push('本波停止召唤'); }
-  if (/超频/.test(t)) {
-    const s = t.match(/超频\s*(\d+)\s*秒/);
-    G.buff.overclock = Math.max(G.buff.overclock || 0, s ? +s[1] : 8);
-    got.push('超频 ' + (s ? s[1] : 8) + ' 秒');
-  }
-  if (/(所有|全部|全体)[^。；]{0,12}建筑[^。；]{0,8}(免费)?升级/.test(t)) {
-    let n = 0;
-    G.buildings.forEach(b => { if (b.level < b.def.maxLv) { b.level++; b.maxHp = buildingMaxHp(b.def, b.level, b.branch); b.hp = b.maxHp; n++; } });
-    if (n) got.push(n + ' 座建筑免费升级');
-  }
-
-  // 6) 深层梦境入口：按当前波次进入已触发过的最深层，不再恒进第一层
-  if (/深层梦境/.test(t) && typeof DeepDream !== 'undefined' && !DeepDream.isActive()) {
-    // 注意字段名：DEEP_LEVELS 由 story.js 的 triggerWave 编译而来，编译后叫 enterWave；
-    // 只认 triggerWave 会恒取 0，等于没按波次过滤，第 5 波就会被丢进最深层
-    const levels = (DeepDream.DEEP_LEVELS || []).filter(x => ((x.enterWave || x.triggerWave || 0) | 0) <= G.wave);
-    const lv = levels.length ? levels[levels.length - 1] : (DeepDream.DEEP_LEVELS || [])[0];
-    if (lv) { DeepDream.enterDeepDream(lv.id); got.push('坠入' + lv.name); }
-  }
-
-  // 7) 好感度（支持「林小夏、周默、赵磊好感度 +10」这类多人写法）
-  const aff = t.match(/好感度\s*\+(\d+)/);
-  if (aff) {
-    const names = t.match(/(林小夏|周默|赵磊|艾拉|摩伊拉|凯恩|奈亚|阿尔忒弥斯)/g) || [];
-    const whoList = names.length ? Array.from(new Set(names)) : [((ctx && ctx.speaker) || '???')];
-    whoList.forEach(w => { G.affection[w] = (G.affection[w] || 0) + +aff[1]; });
-    got.push(whoList.join('、') + ' 好感度 +' + aff[1]);
-  }
-
-  // 8) NPC 相关
-  const npcName = t.match(/(守梦者·艾拉|记忆商人·摩伊拉|梦行者·凯恩|铁匠|低语者·奈亚|守床人·阿尔忒弥斯)/);
-  if (npcName && typeof NPCGuardians !== 'undefined' && typeof NPCGuardians.recruitByName === 'function') {
-    const n = NPCGuardians.recruitByName(npcName[1]);
-    if (n) got.push('驻守：' + n);
-  }
-
-  // 9) 兜底：承诺原文一律记入命运印记与梦境日记——兑现了的留痕，没兑现的也不静默吞掉
-  if (!got.length) notes.push(t);
-  G.fate.notes.push(t);
-  if (typeof DreamDiary !== 'undefined' && typeof DreamDiary.addEntry === 'function') {
-    DreamDiary.addEntry('story', got.length ? '选择回响：' + t + '（实际获得：' + got.join('、') + '）' : '命运印记：' + t);
-  }
-  if (got.length) setTip('✓ ' + got.join('　'), 4);
-  return { got, notes };
-}
 function damageTarget(t, dmg) {
   if (!t || !Number.isFinite(dmg) || dmg <= 0 || !(t.hp > 0)) return !!t && t.hp <= 0;
   if (G.admin && t && t.dead === undefined) return false;
@@ -1010,6 +898,18 @@ function damageTarget(t, dmg) {
     lanes[t.lane] = (lanes[t.lane] || 0) + bodyLoss;
   }
   return t.hp <= 0;
+}
+// A later boss may be casting while the first is idle. Show the closest
+// deadline on both HUDs, keeping the first living boss if nobody is casting.
+function priorityBossThreat() {
+  let boss = null, cue = null;
+  for (const enemy of G.enemies) {
+    if (!enemy.boss || enemy.dead) continue;
+    if (!boss) boss = enemy;
+    const next = enemyCastCue(enemy);
+    if (next && (!cue || next.left < cue.left)) { boss = enemy; cue = next; }
+  }
+  return { boss, cue };
 }
 function bossPhases(e) {
   if (!e.boss) return null;
@@ -1401,7 +1301,7 @@ function destroyBuilding(b) {
   G.resDirty = true;
   // 「记忆之锚」：剧情奖励的自动重建（20% 概率原地免费重建，此前写了数值没人兑现）
   if (G.fate && G.fate.autoRebuild > 0 && Math.random() < G.fate.autoRebuild && !G.grid[b.row * COLS + b.col] && !inBed(b.col, b.row)) {
-    const cost = b.def.cost.gold;
+    const cost = G.admin ? 0 : b.def.cost.gold;
     G.gold += cost; G.waveSpentGold -= cost;
     if (tryBuild(b.type, b.col, b.row)) addText(b.x, b.y, '⚓ 记忆之锚：自动重建', '#7cf39a', true);
     else { G.gold -= cost; G.waveSpentGold += cost; }
@@ -1451,10 +1351,15 @@ function killEnemy(e) {
     if (!e.def.finalBoss && bossStory && bossStory.wave === G.wave && bossStory.defeat && typeof showStoryDialog === 'function') {
       showStoryDialog({ wave: G.wave, speaker: bossStory.name || e.def.name, text: bossStory.defeat });
     }
-    if (e.def.finalBoss) {   // 无尽模式由 gameWin 内部的「无尽继续」分支兜住，不会误判通关
-      // runStamp 守卫：重开局后旧回调不再触发结算
-      const rs = G.runStamp;
-      setTimeout(() => { if (G && G.runStamp === rs && !G.over) gameWin(); }, 900);
+    if (e.def.finalBoss && !G.over && !G.finalTransition) {
+      // Keep the last wave active through the defeat animation. A save here
+      // is still a battle save, not a claim on the next wave's preparation.
+      const token = G.finalTransition = { wave: G.wave, ready: false };
+      setTimeout(() => {
+        if (!G || G.over || G.finalTransition !== token || G.wave !== token.wave) return;
+        token.ready = true;
+        resolveFinalWave();
+      }, 900);
     }
   }
   else if (e.elite) SFX.hit();
@@ -1500,14 +1405,16 @@ function cycleTargetMode(b) {
 }
 function findTarget(b, range, mode) {
   const priority = mode || (b && b.targetMode) || (b && b.type === 'laser' ? 'strongest' : 'front');
-  let best = null, bv = -1e9;
+  let best = null, bv = -Infinity;  // weakest ranks by -HP; late bosses can have more than 1e9 HP
   for (const e of G.enemies) {
     if (e.dead || e.untargetable) continue;
-    if (dist(e, b) > range) continue;
+    if (Math.abs(e.x - b.x) > range || Math.abs(e.y - b.y) > range) continue;
+    const distance = dist(e, b);
+    if (distance > range) continue;
     let v;
     if (priority === 'strongest') v = e.hp + (e.boss ? 1e6 : 0);
     else if (priority === 'weakest') v = -e.hp;
-    else if (priority === 'nearest') v = -dist(e, b);
+    else if (priority === 'nearest') v = -distance;
     else v = e.x - (e.state === 'walk' ? 0 : 600);
     if (v > bv) { bv = v; best = e; }
   }
@@ -1603,6 +1510,24 @@ function critRoll(b) {
   const base = (s && s.critDmg ? s.critDmg : 2.2);
   return Math.random() < chance ? (base + G.tech.critmaster * 0.4 + extra) : 1;
 }
+// Keep spawn order on distance ties. Rescan for each beam because an earlier
+// one can kill or split an enemy. Stealth blocks aiming, not incidental hits.
+function laserTargets(b, range, angle) {
+  const targets = [];
+  for (const e of G.enemies) {
+    if (e.dead || (angle == null && e.untargetable)) continue;
+    const dx = e.x - b.x, dy = e.y - b.y;
+    if (Math.abs(dx) > range || Math.abs(dy) > range) continue;
+    const distance = Math.hypot(dx, dy);
+    if (distance > range) continue;
+    if (angle != null) {
+      const delta = Math.atan2(dy, dx) - angle;
+      if (Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) >= 0.24) continue;
+    }
+    targets.push({ enemy: e, distance });
+  }
+  return targets.sort((a, b) => a.distance - b.distance);
+}
 function fire_(b, t, s) {
   const mul = towerDmgMul(b);
   const dtype = b.def.dmgType;
@@ -1612,20 +1537,14 @@ function fire_(b, t, s) {
     const shots = s.multi || 1;
     let list = [t];
     if (shots > 1) {
-      list = G.enemies.filter(e => !e.dead && !e.untargetable && dist(e, b) <= s.range)
-        .sort((p, q) => dist(p, b) - dist(q, b)).slice(0, shots);
+      list = laserTargets(b, s.range).slice(0, shots).map(hit => hit.enemy);
     }
     list.forEach(tg => {
       addEffect({ type: 'laser', x: b.x, y: b.y, x2: tg.x, y2: tg.y, life: 0.18, maxLife: 0.18, color: '#ff5d8f' });
-      let hits = 0;
       const ang = Math.atan2(tg.y - b.y, tg.x - b.x);
-      const sorted = G.enemies.filter(e => !e.dead).sort((p, q) => dist(p, b) - dist(q, b));
-      for (const e of sorted) {
-        if (hits >= (s.pierce || 1)) break;
-        const a2 = Math.atan2(e.y - b.y, e.x - b.x);
-        if (Math.abs(Math.atan2(Math.sin(a2 - ang), Math.cos(a2 - ang))) < 0.24 && dist(e, b) <= s.range + 40) {
-          applyDamage(e, s.dmg * mul * critRoll(b), dtype, b); hits++;
-        }
+      const hits = laserTargets(b, s.range + 40, ang);
+      for (let i = 0; i < hits.length && i < (s.pierce || 1); i++) {
+        applyDamage(hits[i].enemy, s.dmg * mul * critRoll(b), dtype, b);
       }
     });
     SFX.weapon('laser');
@@ -1826,7 +1745,7 @@ function applyDamage(e, dmg, dtype, src, chain, silent, damageInterval, bypassSh
   // 打击音效（按伤害属性区分，内部已做节流）
   if (typeof DreamSound !== 'undefined' && DreamSound.playDamageSound) DreamSound.playDamageSound(dtype);
   // 理解之路：残血的梦魇可能突然停下（由 MercyPath 决定是否触发；触发时走剧情对话）
-  if (e.hp > 0 && !e.mercyOffered && e.maxHp > 0 && e.hp / e.maxHp <= 0.15
+  if (e.hp > 0 && e.maxHp > 0 && e.hp / e.maxHp <= 0.15
       && typeof MercyPath !== 'undefined' && MercyPath.tryTrigger) {
     try { MercyPath.tryTrigger(e); } catch (err) { console.warn('MercyPath:', err); }
   }
@@ -1924,6 +1843,11 @@ function buildWaveQueue(n) {
   }
   return { rest: q, bossList };
 }
+// 只在新建备战时间（或补全旧档缺失时间）时换算，存下的秒数已经含倍率。
+function preparationSeconds(base, prize = G.prize) {
+  const trial = G.trialId && POSTGAME_TRIALS.find(t => t.id === G.trialId);
+  return base * diffCfg().prepMul * (prize?.prep || 1) * (trial?.prepMul || 1);
+}
 function startWave() {
   EnemyRemains.clear();
   const resumeSavedWave = !!G.resumeWave;
@@ -1970,12 +1894,13 @@ function startWave() {
   if (!resumeSavedWave && typeof DreamEngine !== 'undefined') { try { DreamEngine.onWaveStart(G.wave); } catch(e) { console.warn('DreamEngine waveStart:', e); } }
   StoryFlow.onWave(G.wave);
   // 波次剧情触发
-  if (!resumeSavedWave && StoryFlow.allowed() && typeof WAVE_STORY !== 'undefined') {
+  // 若在延时展示前存档，重开时补上未触发的节点；已看、已结算及旧档节点不重播。
+  if (StoryFlow.allowed() && typeof WAVE_STORY !== 'undefined') {
     const story = WAVE_STORY.find(s => s.wave === G.wave);
-    if (story) {
+    if (story && !StoryFlow.state().events[StoryFlow.key(story)]) {
       const rs = G.runStamp;
       setTimeout(() => {
-        if (!G || G.runStamp !== rs) return;
+        if (!G || G.over || G.runStamp !== rs || G.wave !== story.wave) return;
         if (typeof showStoryDialog === 'function') showStoryDialog(story);
         else if (typeof EventBus !== 'undefined') EventBus.emit('story:dialog', story);
       }, 800);
@@ -1988,19 +1913,34 @@ function startWave() {
     if (bossDlg) {
       const rs = G.runStamp;
       setTimeout(() => {
-        if (!G || G.runStamp !== rs) return;
+        if (!G || G.over || G.runStamp !== rs || G.wave !== bossDlg.wave || G.state !== 'wave' || G.finalTransition) return;
         if (typeof showStoryDialog === 'function') {
-          showStoryDialog({ wave: bossDlg.wave, speaker: bossDlg.name || 'BOSS', text: bossDlg.intro || '...' });
+          showStoryDialog({ wave: bossDlg.wave, bossIntro: true, speaker: bossDlg.name || 'BOSS', text: bossDlg.intro || '...' });
         }
       }, 2000);
     }
   }
 }
 const DOOR_MID_Y = () => LANES[1].doorY;
+// The timer and the simulation can arrive in either order. Only a cleared
+// battlefield may turn into an endless preparation; finite runs still win on
+// defeating the final boss, even if one of its summons is still alive.
+function resolveFinalWave() {
+  if (G.over || !G.finalTransition?.ready) return;
+  const empty = !G.spawnQueue.length && !G.bossQueue.length && !G.enemies.some(e => !e.dead);
+  if (!empty && G.mode === 'unlimited') return;
+  if (StoryFlow.waitForFinalAnswer()) return;
+  if (empty) endWave(); // regular clear hooks and bonus; no intermediate save
+  gameWin();
+}
 function updateWave(dt) {
   if (G.state === 'build') {
     G.prepTimer -= dt;
     if (G.prepTimer <= 0) startWave();
+    return;
+  }
+  if (G.finalTransition && !G.enemies.length && !G.spawnQueue.length && !G.bossQueue.length) {
+    resolveFinalWave();
     return;
   }
   G.waveTime = (G.waveTime || 0) + dt;
@@ -2042,7 +1982,7 @@ function endWave() {
       addText(ROOM_X0 + 300, DOOR_MID_Y() - 230, '🎵 旋律增益结束', '#94a3b8');
     }
   }
-  G.prepTimer = Math.max(12, 24 - G.wave * 0.16) * diffCfg().prepMul * ((G.prize && G.prize.prep) || 1);
+  G.prepTimer = preparationSeconds(Math.max(12, 24 - G.wave * 0.16));
   G.prepTotal = G.prepTimer;
   let interest = 0, soulsFromBank = 0;
   G.buildings.forEach(b => {
@@ -2073,13 +2013,16 @@ function endWave() {
   setTip('第 ' + G.wave + ' 波清除！+' + bonus + ' 金币。趁机扩建防线。', 5);
   checkAchievements();
   if (typeof NightWatch !== 'undefined') NightWatch.onWaveEnd();
-  saveGame();
+  if (!G.finalTransition) saveGame();
 }
 function skipPrep() {
-  if (G.state !== 'build') return;
-  const bonus = Math.round(G.prepTimer * 3);
-  G.gold += bonus;
-  addText(ROOM_X0 + 300, DOOR_MID_Y() - 110, '提前召唤 +' + bonus, '#ffd166');
+  if (!G || G.over || G.state !== 'build') return;
+  // 重开本波的布阵窗口不属于新一轮备战，原召唤奖励已计入波初余额。
+  if (!G.resumeWave) {
+    const bonus = Math.round(G.prepTimer * 3);
+    G.gold += bonus;
+    addText(ROOM_X0 + 300, DOOR_MID_Y() - 110, '提前召唤 +' + bonus, '#ffd166');
+  }
   G.prepTimer = 0;
   startWave();
 }
@@ -2227,6 +2170,12 @@ function loadSave(slot) {
 function applySave(d) { return SaveSystem.restore(d); }
 function gameOver() {
   if (G.over) return;
+  // A late curse cannot turn an already earned finite win into a defeat.
+  if (G.finalTransition && G.mode !== 'unlimited') {
+    G.finalTransition.ready = true;
+    resolveFinalWave();
+    return;
+  }
   if (G.admin) {
     G.bed.hp = G.bed.maxHp; G.bed.shield = G.bed.shieldMax;
     addText(BED_CX, BED_CY - 90, '👑 管理员不会死亡', '#fbbf24', true);
@@ -2246,7 +2195,7 @@ function gameOver() {
   // 无限模式：床铺被毁不结束本局，而是自动重构。
   // （README 承诺过这条，但 G.rebuilds 只被初始化、全文没有任何一处自增 —— 逻辑一直缺失）
   if (G.mode === 'unlimited') {
-    G.rebuilds = (G.rebuilds || 0) + 1;
+    G.stats.rebuilds = G.rebuilds = (G.rebuilds || 0) + 1;
     G.bed.hp = G.bed.maxHp; G.bed.shield = G.bed.shieldMax;
     G.enemies.forEach(e => { if (e.target && e.target.isBed) { e.target = null; e.state = 'walk'; } });
     addText(BED_CX, BED_CY - 90, '♾ 床铺自动重构（第 ' + G.rebuilds + ' 次）', '#7dd3fc', true);
@@ -2256,6 +2205,7 @@ function gameOver() {
     return;
   }
   G.over = true; G.state = 'over';
+  if (typeof currentStory !== 'undefined' && currentStory) hideStoryDialog();
   grantMetaReward(false);
   recordMetaRun(false);
   SFX.lose(); shakeBy(24); flash = 0.8;
@@ -2267,15 +2217,20 @@ function gameOver() {
 function gameWin() {
   if (G.over) return;
   if (G.mode === 'unlimited') {
-    G.cleared = (G.cleared || 0) + 1;
-    G.state = 'build'; G.prepTimer = 25;
+    if ((G.cleared && !G.finalTransition) || G.spawnQueue.length || G.bossQueue.length || G.enemies.some(e => !e.dead)) return;
+    G.finalTransition = null;
+    G.stats.cleared = G.cleared = (G.cleared || 0) + 1;
+    G.state = 'build'; G.prepTotal = G.prepTimer = 25;
     if (typeof Music !== 'undefined') Music.play('game');
     addText(ROOM_X0 + 300, DOOR_MID_Y() - 170, '♾ 已击败终焉梦魇，无尽继续！', '#7dd3fc', true);
     spawnParts(640, 300, 60, '#7dd3fc', 5, 1.2);
     setTip('无限模式：本局永不结束，梦魇会越来越强 — 看你能撑到第几波', 7);
+    saveGame();
     return;
   }
+  G.finalTransition = null;
   G.over = true; G.state = 'win';
+  if (typeof currentStory !== 'undefined' && currentStory) hideStoryDialog();
   grantMetaReward(true);
   const trial = G.trialId && POSTGAME_TRIALS.find(t => t.id === G.trialId);
   if (trial) {
@@ -2307,6 +2262,15 @@ function step(dt) {
   CombatTelemetry.tick(dt);
   if (typeof NightWatch !== 'undefined') NightWatch.tick(dt);
   if (typeof HiddenSecrets !== 'undefined') HiddenSecrets.tick(dt);
+  // A saved battle reopens for paid layout changes only. Repeated loads must
+  // not manufacture income, free repairs, skill recovery or growth time.
+  if (G.resumeWave && G.state === 'build') {
+    if (G.resDirty) { computeResonance(); G.resDirty = false; }
+    updateWave(dt);
+    updateEffects(dt);
+    if (G.tipTimer > 0) G.tipTimer -= dt;
+    return;
+  }
   if (G.fate.bedRegen) G.bed.hp = Math.min(G.bed.maxHp, G.bed.hp + G.fate.bedRegen * dt);
   if (G.resDirty) { computeResonance(); G.resDirty = false; }
   updateWave(dt);
@@ -2342,14 +2306,16 @@ function rollLotteryItem() {
 function drawLottery(n, currency) {
   if (!G || G.over) return null;
   if ((n !== 1 && n !== 10) || (currency !== 'gold' && currency !== 'soul')) { SFX.err(); return null; }
-  const useSoul = currency === 'soul';
-  const cost = useSoul ? LOTTERY.soulCost * n : (n === 10 ? LOTTERY.tenCost : LOTTERY.cost * n);
-  const has = useSoul ? G.souls : G.gold;
-  if (has < cost) { SFX.err(); setTip((useSoul ? '灵魂' : '金币') + '不足，需要 ' + cost, 3); return null; }
-  // 抽奖花费计入本波账本：读档回滚只退本波净收益、不退花费，
-  // 否则战斗中「抽奖→存档→读档」可以白嫖十连
-  if (useSoul) { G.souls -= cost; G.waveSpentSouls += cost; }
-  else { G.gold -= cost; G.waveSpentGold += cost; }
+  if (!G.admin) {
+    const useSoul = currency === 'soul';
+    const cost = useSoul ? LOTTERY.soulCost * n : (n === 10 ? LOTTERY.tenCost : LOTTERY.cost * n);
+    const has = useSoul ? G.souls : G.gold;
+    if (has < cost) { SFX.err(); setTip((useSoul ? '灵魂' : '金币') + '不足，需要 ' + cost, 3); return null; }
+    // 抽奖花费计入本波账本：读档回滚只退本波净收益、不退花费，
+    // 否则战斗中「抽奖→存档→读档」可以白嫖十连
+    if (useSoul) { G.souls -= cost; G.waveSpentSouls += cost; }
+    else { G.gold -= cost; G.waveSpentGold += cost; }
+  }
   const results = [];
   for (let i = 0; i < n; i++) {
     const item = rollLotteryItem();
@@ -2380,7 +2346,7 @@ function upgradeAllBuildings(onlyTower) {
     b.hp += nh - b.maxHp; b.maxHp = nh; n++;
     spawnParts(b.x, b.y, 8, b.def.color, 2, 0.5);
   }
-  if (n) { SFX.up(); setTip('批量升级：' + n + ' 座建筑，消耗 ' + fmt(spent) + ' 金币', 4); }
+  if (n) { SFX.up(); setTip('批量升级：' + n + ' 座建筑，' + (G.admin ? '免费' : '消耗 ' + fmt(spent) + ' 金币'), 4); }
   else { SFX.err(); setTip('没有可升级的建筑或资源不足', 3); }
   return n;
 }
@@ -2433,12 +2399,14 @@ function unsocketRune(b, slot) {
 }
 function upgradeRune(r) {
   if (!r) return false;
-  const c = runeUpCost(r);
-  if (G.souls < c) { SFX.err(); setTip('灵魂不足，需要 ' + c + '🔮', 3); return false; }
-  G.souls -= c;
-  // 本波掉落的符文会在读档回滚时随掉落一起移除，强化花费不记账、随回滚一起退回；
-  // 旧符文照常记账，回滚不影响
-  if ((G.waveRuneIds || []).indexOf(r.id) < 0) G.waveSpentSouls += c;
+  if (!G.admin) {
+    const c = runeUpCost(r);
+    if (G.souls < c) { SFX.err(); setTip('灵魂不足，需要 ' + c + '🔮', 3); return false; }
+    G.souls -= c;
+    // 本波掉落的符文会在读档回滚时随掉落一起移除，强化花费不记账、随回滚一起退回；
+    // 旧符文照常记账，回滚不影响
+    if ((G.waveRuneIds || []).indexOf(r.id) < 0) G.waveSpentSouls += c;
+  }
   r.lv++;
   G.buildings.forEach(b => { if ((b.runes || []).includes(r)) b.__sf = -1; });
   SFX.up(); setTip('符文强化至 +' + r.lv + '（效果 +' + Math.round((runeMul(r) - 1) * 100) + '%）', 3);
@@ -2478,6 +2446,6 @@ function upgradeAllMax() {
   const bl = G.bed.lv; n += upgradeMaxSelected({ isBed: true }); lv += G.bed.lv - bl;
   G.doors.forEach(d => { const before = d.lv; n += upgradeMaxSelected({ isDoor: true, door: d }); lv += d.lv - before; });
   if (lv) { setTip('⏫ 全体升满！共提升 ' + lv + ' 级', 4); SFX.up(); }
-  else { SFX.err(); setTip('资源不足，无法继续升级', 3); }
+  else { SFX.err(); setTip(G.admin ? '已全部升满' : '资源不足，无法继续升级', 3); }
   return lv;
 }

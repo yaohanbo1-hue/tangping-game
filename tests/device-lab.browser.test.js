@@ -13,7 +13,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await page.locator('[data-listen="turret"]').selectOption('clear');await page.locator('#stopAudio').tap();
   assert.equal(await page.evaluate(()=>SFX.stats().active),0);assert.equal(await page.evaluate(()=>localStorage.getItem('tangping_audio')),oldAudio,'isolated preview leaves game preferences alone');
   const popup=context.waitForEvent('page');await page.locator('#launch').tap();const game=await popup;await game.waitForLoadState('domcontentloaded');
-  await game.locator('[data-experience="combat"]').tap();await game.locator('#phoneMenuStart').tap();await game.evaluate(()=>{paused=true;Music.setEnabled(false);SFX.on=false;});
+  await game.locator('[data-experience="combat"]').tap();await game.locator('#phoneMenuStart').tap();await game.locator('#tutorialSkip').tap();await game.evaluate(()=>{paused=true;Music.setEnabled(false);SFX.on=false;});
   assert.deepEqual(previews.map(row=>row[0]),await game.evaluate(()=>[...Object.keys(SFX.weapons),...Object.keys(BossEncounters.defs).map(id=>'boss_'+id)]),'listening labels and PCM offsets follow production recipes');
   const before=await game.evaluate(()=>({gold:G.gold,buildings:G.buildings.length,renderer:render.name}));
   await page.bringToFront();await page.locator('#sample').tap();await game.bringToFront();

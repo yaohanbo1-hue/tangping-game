@@ -19,7 +19,7 @@ async function exercise(engine,name,viewport,large){
   }
   try{
     await page.goto('http://127.0.0.1:'+server.address().port);
-    await page.locator('[data-experience="combat"]').tap();await page.locator('#phoneMenuStart').tap();
+    await page.locator('[data-experience="combat"]').tap();await page.locator('#phoneMenuStart').tap();await page.locator('#tutorialSkip').tap();
     await page.waitForFunction(()=>TouchControls.playing());
     await page.evaluate(large=>{paused=true;SFX.on=false;Music.setEnabled(false);Accessibility.set('textSize',large?'large':'normal');G.gold=1e36;G.power=1e24;G.souls=1e15;G.wave=1200;hudT=0;updateHUD(1);const boss=spawnEnemy('final',60,1);boss.x=260;BossEncounters.plan(boss);TouchControls.update();},large);
     report.hud=await page.evaluate(()=>{const hud=document.getElementById('phoneHud'),row=hud.firstElementChild,threat=document.getElementById('phoneThreat'),r=threat.getBoundingClientRect(),range=document.createRange();range.setStart(threat.firstChild,0);range.setEnd(threat.firstChild,threat.textContent.indexOf('秒')+1);return{rowOverflow:row.scrollWidth-row.clientWidth,threat:threat.textContent,countdownRight:range.getBoundingClientRect().right,threatRight:r.right,font:getComputedStyle(threat).fontSize};});

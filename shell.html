@@ -425,7 +425,7 @@ canvas{display:block;width:1280px;height:720px;touch-action:none;-webkit-user-se
 .rq{font-size:9px;padding:1px 5px;border-radius:4px;white-space:nowrap}
 .raff{font-size:10px;color:#b8b2d8;margin:4px 0 6px;line-height:1.5}
 .raff2{font-size:9.5px;color:#b8b2d8;display:block;margin:3px 0;line-height:1.5}
-.ract,.sact{display:flex;gap:5px}
+.ract,.sact{display:flex;gap:5px;flex-wrap:wrap}
 .rb{flex:1;font-size:10px;padding:4px 2px;border-radius:5px;border:1px solid rgba(160,140,255,.3);
   background:rgba(124,58,237,.16);color:#ddd6fe;cursor:pointer;transition:.15s}
 .rb:hover{background:rgba(124,58,237,.34)}
@@ -1613,7 +1613,7 @@ body.simple-ui #wavePreview,body.simple-ui #bossBar{background:rgba(20,17,31,.94
     <div id="hudProg"><i></i></div>
     <button class="btn" id="btnSkip" title="立刻开始下一波，剩余准备时间转化为金币">⏩召唤</button>
     <button class="btn" id="btnTech" title="灵魂科技树">🔬科技</button>
-    <button class="btn" id="btnAch" title="成就">🏆<span id="achCount">0/12</span></button>
+    <button class="btn" id="btnAch" title="成就">🏆<span id="achCount">0/—</span></button>
     <button class="btn hot" id="btnLot" title="梦境摇奖机">🎰摇奖</button>
     <button class="btn" id="btnHelp" title="图鉴与帮助">❓图鉴</button>
     <button class="btn" id="btnPause" title="暂停 / 继续（P）">⏸</button>
@@ -1663,7 +1663,7 @@ body.simple-ui #wavePreview,body.simple-ui #bossBar{background:rgba(20,17,31,.94
     <div id="techList" class="slist"></div>
   </div>
   <div id="achPanel" class="slide">
-    <h3>🏆 成就 <span class="s" id="achCount2">0/12</span>
+    <h3>🏆 成就 <span class="s" id="achCount2">0/—</span>
       <button class="btn" id="achClose">关闭</button></h3>
     <div id="achList" class="slist"></div>
   </div>
@@ -1727,7 +1727,7 @@ body.simple-ui #wavePreview,body.simple-ui #bossBar{background:rgba(20,17,31,.94
       <div class="rt"><b>委托进度</b> <span id="questProg" class="rsi"></span></div>
       <div id="questList"></div>
     </div>
-    <div class="rfoot">💡 每件信物点击可读全文；凑齐后自动结算奖励并解锁一段记忆碎片</div>
+    <div class="rfoot">💡 击杀目标、集齐信物时自动结算；阅读信物或回答不影响奖励</div>
     <button class="big" id="questClose">关闭</button>
   </div>
   <div class="panel" id="savePanel" style="display:none">
@@ -1779,11 +1779,21 @@ body.simple-ui #wavePreview,body.simple-ui #bossBar{background:rgba(20,17,31,.94
     <div class="story-deco"></div>
     <div class="story-header">
       <span id="storyAvatar" class="story-avatar" aria-hidden="true">◌</span>
-      <div class="story-id"><span id="storySpeaker" class="story-speaker"></span><small id="storyMeta" class="story-meta">梦境记录</small></div>
+      <div class="story-id">
+        <div class="story-title-line"><span id="storySpeaker" class="story-speaker"></span>
+          <button type="button" id="storySkip" title="只跳过这一段，不替你作答">跳过本段</button></div>
+        <small id="storyMeta" class="story-meta">梦境记录</small>
+      </div>
     </div>
     <div id="storyArc" class="story-arc" role="img" aria-label="主线章节" hidden></div>
-    <div id="storyMedia" class="story-media" style="display:none"></div>
-    <div id="storyText" class="story-text" aria-live="polite"></div>
+    <div id="storyReading" tabindex="-1">
+      <div id="storyMedia" class="story-media" style="display:none"></div>
+      <p id="storyEcho" hidden></p>
+      <div id="storyText" class="story-text" aria-live="polite" aria-describedby="storyScrollCue" role="button" tabindex="0"></div>
+    </div>
+    <div id="storyScrollCue" hidden></div>
+    <button type="button" id="storyInspectOpen" aria-controls="storyInspect" hidden></button>
+    <section id="storyInspect" aria-labelledby="storyInspectName" hidden></section>
     <div id="storyChoices" class="story-choices"></div>
     <button id="storyNext" class="story-next">继续 ▶</button>
   </div>
@@ -1791,7 +1801,7 @@ body.simple-ui #wavePreview,body.simple-ui #bossBar{background:rgba(20,17,31,.94
   <!-- ========= NPC面板 ========= -->
   <div id="npcPanel" style="display:none">
     <div class="dream-panel-title">👥 梦境居民</div>
-    <div class="dream-panel-sub">被梦境吸引的灵魂，可以为你驻守防线</div>
+    <div class="dream-panel-sub">艾拉在第 11 波自动驻守，与剧情回答无关。其余居民仅展示能力档案，旧档的驻守状态保留。</div>
     <div class="dream-panel-divider"></div>
     <div id="npcList" class="npc-list"></div>
     <button id="npcClose" class="dream-panel-close">返 回</button>
@@ -1857,7 +1867,7 @@ body.simple-ui #wavePreview,body.simple-ui #bossBar{background:rgba(20,17,31,.94
 
       <div class="home-layout">
         <section class="setup-panel">
-          <div class="home-section-title"><span><i>01</i> 开始本次守夜</span><small>先决定这场梦的规则</small></div>
+          <div class="home-section-title"><span><i>01</i> 开始本次守夜</span><button id="btnDrill" type="button" aria-haspopup="dialog">灯影试阵 <em>30 秒</em><span aria-hidden="true">›</span></button></div>
           <div class="metabar home-currency">
             <span class="mg">💰 <b id="metaGold">0</b></span>
             <span class="ms">梦境金币 <em>用于摇奖与特殊难度</em></span>
@@ -1898,7 +1908,7 @@ body.simple-ui #wavePreview,body.simple-ui #bossBar{background:rgba(20,17,31,.94
               <button class="home-action gold" id="btnGacha" type="button"><span>🎰</span><b>梦境摇奖</b><small>获取开局道具</small></button>
               <button class="home-action violet" id="btnBag" type="button"><span>🎒</span><b>道具仓库</b><small>管理装备与收藏</small></button>
               <button class="home-action blue" id="btnDiary" type="button"><span>📖</span><b>梦境日记</b><small>回看经历与记录</small></button>
-              <button class="home-action rose" id="btnNPC" type="button"><span>👥</span><b>梦境居民</b><small>查看并招募伙伴</small></button>
+              <button class="home-action rose" id="btnNPC" type="button"><span>👥</span><b>梦境居民</b><small>查看居民与驻守能力</small></button>
               <button class="home-action cyan" id="btnFragments" type="button"><span>💎</span><b>记忆碎片</b><small>拼合遗失的片段</small></button>
               <button class="home-action trial" id="btnTrials" type="button" style="display:none"><span>🌌</span><b>通关试炼</b><small>挑战特殊梦境规则</small></button>
               <button class="home-action ending" id="btnEndings" type="button" style="display:none"><span>📜</span><b>结局档案</b><small>回看已抵达的结局</small></button>
@@ -1981,10 +1991,10 @@ body.simple-ui #wavePreview,body.simple-ui #bossBar{background:rgba(20,17,31,.94
       <div class="btns"><button class="big" id="endingClose" type="button">返回主界面</button></div>
     </div>
   </div>
-  <div class="tutorial-overlay" id="tutorialOverlay" role="dialog" aria-modal="true" aria-labelledby="tutorialTitle" style="display:none">
+  <div class="tutorial-overlay" id="tutorialOverlay" role="dialog" aria-modal="true" aria-labelledby="tutorialTitle" aria-describedby="tutorialText tutorialTip" style="display:none">
     <section class="tutorial-card">
-      <div class="tutorial-kicker">入梦前的值夜记录 <span class="tutorial-count" id="tutorialCount"></span></div>
-      <h2 id="tutorialTitle"></h2>
+      <div class="tutorial-kicker"><button id="tutorialCancel" type="button" hidden>返回</button><span id="tutorialKicker">值夜手册</span> <span class="tutorial-count" id="tutorialCount"></span></div>
+      <h2 id="tutorialTitle" aria-live="polite" aria-atomic="true"></h2>
       <p id="tutorialText"></p>
       <div class="tutorial-tip" id="tutorialTip"></div>
       <div class="tutorial-actions">

@@ -44,9 +44,10 @@ run("Store.set('tangping_graphics','__proto__');Graphics.init();");ok(run("Graph
 run("newGame();DreamSound._playMelody({name:'test',rewardSpec:{gold:10000}});newGame();globalThis.newGold=G.gold;");game.advance(2000);
 ok(run('G.gold===newGold'),'old melody callback cannot reward the next run');
 run("globalThis.beforeReward=G.gold;DreamSound._playMelody({name:'test',rewardSpec:{gold:10000}});SFX.on=false;");game.advance(2000);
-ok(run('G.gold===beforeReward+10000'),'muting sound never cancels a real gameplay reward');
-run("newGame();G.experience='combat';startWave();globalThis.beforeReward=G.gold;globalThis.testMelody={id:'test-save-melody',name:'test',sequence:['test'],rewardSpec:{gold:10000,souls:50}};DreamSound.MELODIES=[testMelody];DreamSound.recordClick('test');globalThis.afterMelody=G.gold;globalThis.afterSouls=G.souls;globalThis.save=SaveSystem.capture();newGame(save);");
-ok(run('G.gold===afterMelody && G.souls===afterSouls'),'saving immediately after discovery preserves gold and soul rewards');
+ok(run('G.gold===beforeReward'),'legacy rewardSpec is inert even if sound is switched off');
+run("newGame();G.experience='combat';startWave();globalThis.beforeReward=G.gold;globalThis.beforeSouls=G.souls;globalThis.testMelody={id:'test-save-melody',name:'test',sequence:['test'],rewardSpec:{gold:10000,souls:50}};DreamSound.MELODIES=[testMelody];DreamSound.recordClick('test');globalThis.afterMelody=G.gold;globalThis.afterSouls=G.souls;globalThis.save=SaveSystem.capture();newGame(save);");
+ok(run('G.gold===afterMelody && afterMelody===beforeReward && G.souls===afterSouls && afterSouls===beforeSouls && G.waveSpentGold===0 && G.waveSpentSouls===0'),'discovery, saving and reloading leave the combat ledger untouched');
+ok(run('DreamSound._triggeredMelodies.includes("test-save-melody")'),'narrative discovery remains in the notebook after save');
 run("DreamSound.recordClick('test');");ok(run('G.gold===afterMelody && G.souls===afterSouls'),'restored melody cannot pay twice');
 run("newGame();");ok(run('DreamSound._clickHistory.length===0 && DreamSound._triggeredMelodies.length===0'),'a new run clears previous melody discoveries and click history');
 console.log('Presentation isolation and quality: '+checks+' checks passed');

@@ -46,7 +46,7 @@ const server=http.createServer((req,res)=>{
     for(const [button,panel,name,close]of [['btnNPC','npcPanel','residents','npcClose'],['btnDiary','diaryPanel','diary','diaryClose'],['btnFragments','fragmentGallery','fragments','fragClose'],['btnGacha','gachaPanel','gacha','gachaClose'],['btnBag','bagPanel','inventory','bagClose']]){
       await page.locator('#'+button).click();assert.ok(await page.locator('#'+panel).isVisible());await capture(name);await page.locator('#'+close).click();
     }
-    await page.locator('[data-experience="combat"]').click();await page.locator('#btnStart').click();
+    await page.locator('[data-experience="combat"]').click();await page.locator('#btnStart').click();await page.locator('#tutorialSkip').click();
     await page.evaluate(()=>{
       paused=true;G.gold=1e8;G.power=1e8;G.souls=10000;G.wave=18;G.prepTimer=25;G.tipTimer=0;G.waveTransition=null;
       const types=['turret','frost','laser','tesla','flame','repair','shield','amp','poison','sonic','missile','gravity','prism','generator','miner','bank'];
@@ -95,7 +95,7 @@ const server=http.createServer((req,res)=>{
     await context.close();
     const mobile=await browser.newContext({viewport:{width:844,height:390},isMobile:true,hasTouch:true}),touch=await mobile.newPage();
     touch.on('pageerror',e=>errors.push(e.message));await touch.goto('http://127.0.0.1:'+server.address().port);
-    await touch.screenshot({path:path.join(out,'mobile-home.png')});await touch.locator('[data-experience="combat"]').click();await touch.locator('#phoneMenuStart').click();
+    await touch.screenshot({path:path.join(out,'mobile-home.png')});await touch.locator('[data-experience="combat"]').click();await touch.locator('#phoneMenuStart').click();await touch.locator('#tutorialSkip').click();
     await touch.screenshot({path:path.join(out,'mobile-battlefield.png')});
     report.mobile=await touch.evaluate(()=>({cards:document.querySelectorAll('#buildBar .building-portrait').length,loopErrors:G.loopErrors||0}));assert.equal(report.mobile.cards,16);assert.equal(report.mobile.loopErrors,0);
     await mobile.close();assert.deepEqual(errors,[]);report.errors=errors;fs.writeFileSync(path.join(out,'validation.json'),JSON.stringify(report,null,2));

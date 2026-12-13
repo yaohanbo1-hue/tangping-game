@@ -118,17 +118,47 @@ cv.addEventListener('contextmenu', e => {
   cancelSelection();
 });
 const SKILL_MAP = { q: 'meteor', w: 'freeze', e: 'overclock', r: 'mend', t: 'repel', f: 'siphon' };
+// The battlefield is still drawn behind the title screen, but its controls
+// must not be reachable or activated by keyboard while that screen is open.
+const MENU_BACKGROUND = '#hud,#bottom,#detail,#adminBar,.slide,#runePanel,#questPanel,#phoneDock,#phoneGuide,#phoneSheet';
+function keepMenuInputSeparate() {
+  const overlay = $('overlay');
+  if (!overlay || typeof MutationObserver === 'undefined') return;
+  const sync = () => {
+    const covered = overlay.style.display === 'flex';
+    for (const node of document.querySelectorAll(MENU_BACKGROUND)) node.inert = covered;
+  };
+  new MutationObserver(sync).observe(overlay, { attributes: true, attributeFilter: ['style'] });
+  sync();
+}
 window.addEventListener('keydown', e => {
+  if ($('lampDrill')?.open) return; // the optional native dialog owns its keys
   if (typeof WatchUI !== 'undefined' && WatchUI.isOpen()) {
     if (e.key === 'Escape') { e.preventDefault(); WatchUI.close(); }
     return;
   }
   const tutorial = $('tutorialOverlay');
   if (tutorial && tutorial.style.display === 'flex') {
-    if (e.key === 'Escape' && typeof closeFirstRunTutorial === 'function') closeFirstRunTutorial();
-    e.preventDefault(); return;
+    if (e.repeat && ['Enter',' ','Escape'].includes(e.key)) {
+      e.preventDefault();
+    } else if (e.key === 'Escape') {
+      e.preventDefault(); closeFirstRunTutorial();
+    } else if (e.key === 'Tab') {
+      const keys = [...tutorial.querySelectorAll('button:not(:disabled)')].filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+      const first = keys[0], last = keys.at(-1), active = document.activeElement;
+      if (e.shiftKey && (active === first || !keys.includes(active))) { e.preventDefault(); last?.focus(); }
+      else if (!e.shiftKey && (active === last || !keys.includes(active))) { e.preventDefault(); first?.focus(); }
+    } else if (!tutorial.contains(e.target)) e.preventDefault();
+    return; // native Enter/Space on a tutorial button, never the game's hotkeys
+  }
+  if (e.key === 'Escape' && $('overlay')?.style.display === 'flex' && $('savePanel')?.classList.contains('open')) {
+    e.preventDefault(); closeSavePanel(); return;
   }
   const target = e.target;
+  if ($('overlay')?.style.display === 'flex' && target?.closest?.(MENU_BACKGROUND)) {
+    if (e.key === ' ' || e.key === 'Enter') e.preventDefault();
+    return;
+  }
   // 文本输入（含可编辑区）里的按键一律让给输入框
   if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
   // 焦点停在按钮/链接上时，空格回车等让给按钮自身触发；但 ESC 必须始终生效，
@@ -213,27 +243,38 @@ function bindUI() {
   $('btnSpeed').onclick = () => { timeScale = timeScale === 1 ? 2 : timeScale === 2 ? 3 : 1; $('btnSpeed').textContent = timeScale + '×'; };
   $('btnSave').onclick = () => toggleSavePanel();
   if ($('saveClose')) $('saveClose').onclick = () => closeSavePanel();
-  if ($('svImport')) $('svImport').onclick = () => { const f = $('svFile'); if (f) f.click(); };
+  if ($('svToast')) $('svToast').setAttribute('role', 'status');
+  const importError = reason => {
+    if (reason === 'full') { svToast('手动槽已满，请先导出备份，再腾出一槽', 'warn'); return; }
+    const messages = { invalid: '存档结构异常', format: '格式或版本不支持', json: '不是合法 JSON',
+      quota: '浏览器存储空间已满', 'storage-blocked': '无法访问本机存档' };
+    svToast('❌ 导入失败：' + (messages[reason] || '文件不可读'), 'err');
+  };
+  if ($('svImport')) $('svImport').onclick = () => {
+    const dest = SaveSystem.importSlot();
+    if (!dest.ok) { renderSavePanel(); importError(dest.reason); return; }
+    $('svFile')?.click();
+  };
   if ($('svFile')) $('svFile').onchange = (ev) => {
     const file = ev.target.files && ev.target.files[0];
     if (!file) return;
-    // 导到第一个空的手动槽，满了就覆盖槽 1
-    let slot = 1;
-    const list = SaveSystem.list();
-    const empty = list.find(s => s.slot >= 1 && !s.info);
-    if (empty) slot = empty.slot;
-    SaveSystem.importFile(file, slot, r => {
-      if (r.ok) { renderSavePanel(); svToast('📥 已导入到槽 ' + slot + '（第 ' + (r.meta ? r.meta.wave : '?') + ' 波）'); SFX.achieve(); }
-      else svToast('❌ 导入失败：' + (r.reason === 'invalid' ? '存档结构异常' : r.reason === 'json' ? '不是合法 JSON' : '文件不可读'), 'err');
+    SaveSystem.importFile(file, null, r => {
+      renderSavePanel();
+      if (r.ok) { svToast('📥 已导入到槽 ' + r.slot + '（第 ' + r.meta.wave + ' 波）'); SFX.achieve(); }
+      else importError(r.reason);
     });
     ev.target.value = '';
   };
-  if ($('svWipe')) $('svWipe').onclick = () => {
-    if (!window.__svWipeArmed) { window.__svWipeArmed = 1; svToast('⚠️ 再点一次确认清空全部槽位', 'warn'); setTimeout(() => window.__svWipeArmed = 0, 4000); return; }
-    window.__svWipeArmed = 0;
-    for (let s = 0; s <= SaveSystem.SLOTS; s++) SaveSystem.remove(s);
-    renderSavePanel(); svToast('🗑 已清空全部槽位');
-  };
+  // 其他同源页面改档时立即撤销确认。旧浏览器/当前页写入另有点击时的逐槽复核。
+  window.addEventListener('storage', e => {
+    if ((e.key === null || e.key === SaveSystem.KEY(0)) && $('overlay')?.style.display === 'flex' && $('startPanel')) {
+      syncContinueFromStorage();
+    }
+    if (!_svPending) return;
+    if (e.key !== null && !_svPending.raw.some((_, s) => e.key === SaveSystem.KEY(s))) return;
+    cancelSaveConfirmation();
+    svToast('其他页面已更改存档，请重新确认', 'warn');
+  });
   $('techClose').onclick = () => $('techPanel').classList.remove('open');
   $('achClose').onclick = () => $('achPanel').classList.remove('open');
   $('helpClose').onclick = () => $('helpPanel').classList.remove('open');
@@ -283,7 +324,11 @@ function buildHelp() {
     '<span class="aff">🌩️ <b>弧光场</b>：能量 + 电磁 → 攻击额外弹射一个目标</span>' +
     '</div>' +
     '<h4>Boss 机制与反制</h4><div class="afflist">' +
-    Object.entries(BossEncounters.defs).map(([key,def])=>'<span class="aff"><b>'+BOSS_DEFS[key].name+' · '+def.name+'</b>：蓄力'+def.windup+'秒。'+def.hint+'</span>').join('')+
+    Object.entries(BossEncounters.defs).map(([key,def])=>
+      '<span class="aff boss-counter" data-boss-counter="'+key+'">'+
+        '<span class="boss-counter-icon" aria-hidden="true">'+uiEnemy(key,BOSS_DEFS[key].icon)+'</span>'+
+        '<span class="boss-counter-head"><b>'+BOSS_DEFS[key].name+' · '+def.name+'</b>：<span>蓄力'+def.windup+'秒。</span></span>'+
+        '<span class="boss-counter-tip">'+def.hint+'</span></span>').join('')+
     '<span class="aff">Boss韧性：武器眩晕累计1.2秒后抵抗武器眩晕4秒，主动时间冻结仍可完整生效并打断。弱点显露：打断后受到伤害增加20%；机械核心过热时增加50%。阶段突破提供抢修或冷却返还，每波每Boss阶段只领取一次，读档不重复。</span></div>'+
     '<h4>新增炮塔</h4><div class="afflist">' +
     '<span class="aff">🧪 <b>毒液喷射塔</b>：叠加毒层持续掉血，无视护盾侵蚀生命</span>' +
@@ -621,7 +666,11 @@ function loop(now) {
     if (G && !G.over && !paused) {
       simAcc += dt * timeScale;
       let n = 0;
-      while (simAcc >= FIXED_DT && n < 15) { step(FIXED_DT); simAcc -= FIXED_DT; n++; }
+      while (simAcc >= FIXED_DT && n < 15) {
+        step(FIXED_DT); simAcc -= FIXED_DT; n++;
+        // 剧情或结算可在某个子步中途暂停；不要再补跑本帧余下的战斗。
+        if (paused || G.over) { simAcc = 0; break; }
+      }
       if (n >= 15) simAcc = 0;      // 追不上就丢掉欠帧，避免雪崩
     } else simAcc = 0;
     if (G) { render(dt); updateHUD(dt); if (typeof WatchUI !== 'undefined') WatchUI.update(dt); }   // 帧时长传给渲染层，动画衰减按真实时间推进
@@ -654,6 +703,7 @@ function init() {
   initDreamUI();
   if (typeof WatchUI !== 'undefined') WatchUI.init();
   showMenu();
+  keepMenuInputSeparate();
   syncAudioUI();
   requestAnimationFrame(loop);
 }

@@ -489,24 +489,14 @@ const NPCGuardians = {
     return npc;
   },
 
-  /**
-   * 按剧情里的人格名招募（story.js NPC_DIALOG 的 name → abilityId → NPC_DATA）
-   * 剧情选项写「守梦者·艾拉驻守」时由 applyStoryEffect 调用，保证「说到做到」
-   * @param {string} name - 剧情里的 NPC 名（可部分匹配）
-   * @returns {string|null} 实际驻守者的名字，或 null
-   */
-  recruitByName(name) {
-    if (!name || typeof NPC_DIALOG === 'undefined') return null;
-    const entry = NPC_DIALOG.find(d => d && d.name && (d.name === name || d.name.indexOf(name) >= 0 || name.indexOf(d.name) >= 0));
-    if (!entry || !entry.abilityId) return null;
-    const def = this.NPC_DATA.find(n => n.id === entry.abilityId);
-    if (!def) return null;
-    if (this._recruited.some(n => n.def.id === def.id)) return entry.name || def.name;
-    const rooms = ['lane_0', 'lane_1', 'lane_2'];
-    const used = this._recruited.map(n => n.roomId);
-    const room = rooms.find(r => used.indexOf(r) < 0) || 'lane_0';
-    const npc = this.recruitNPC(def.id, room);
-    return npc ? (entry.name || def.name) : null;
+  // Same healer as the former automatic route. Staffing belongs to the battle
+  // schedule; reading a name, accepting a quest or picking a reply never recruits.
+  // Wave 20 also catches old saves whose earlier manual route missed the medic.
+  staffWave(wave) {
+    if (wave !== 11 && wave !== 20) return;
+    if (this._recruited.some(n => n.def.id === 'healer_npc')) return;
+    const free = ['lane_0', 'lane_1', 'lane_2'].find(room => !this._recruited.some(n => n.roomId === room));
+    this.recruitNPC('healer_npc', free || 'lane_0');
   },
 
   /**
@@ -1197,17 +1187,16 @@ const DreamSound = {
 
   /**
    * 隐藏旋律表
-   * 唯一真相来源是 story.js 的 SOUND_MELODIES（含 6 段旋律与奖励文案），这里只做编译。
+   * 唯一真相来源是 story.js 的 SOUND_MELODIES（含 6 段旋律），这里只做编译。
    * 每段旋律只触发一次；sequence 是建筑 key 的点击顺序。
    */
   MELODIES: (typeof SOUND_MELODIES !== 'undefined')
     ? SOUND_MELODIES.map(m => ({
         id: m.id, name: m.name, sequence: (m.sequence || []).slice(),
-        reward: m.reward || '', rewardSpec: m.rewardSpec || null,
+        icon: m.icon, story: m.story, hint: m.hint,
       }))
     : [
-        { id: 'melody_secret', name: '隐藏旋律', sequence: ['miner', 'generator', 'frost', 'laser', 'tesla', 'flame'],
-          reward: '获得 500 金币 + 25 灵魂', rewardSpec: { gold: 500, souls: 25 } },
+        { id: 'melody_secret', name: '隐藏旋律', sequence: ['miner', 'generator', 'frost', 'laser', 'tesla', 'flame'] },
       ],
 
   /** @type {string[]} 已触发过的旋律 id */
@@ -1338,7 +1327,7 @@ const DreamSound = {
   },
 
   /**
-   * 播放旋律音符序列，并按 rewardSpec 真实结算奖励
+   * 旋律只写入日记和声音，不影响战斗
    * @param {object} mel - 旋律定义
    * @private
    */
@@ -1348,77 +1337,6 @@ const DreamSound = {
     notes.forEach((f, i) => {
       setTimeout(() => { if(G===run && !G.over)this._tone(f, 0.3, 'triangle', 0.12, 0); }, i * 180);
     });
-    // Gameplay rewards commit with discovery. Audio scheduling must not decide
-    // whether a save, background tab or new run loses/duplicates the reward.
-    const got = this.grantMelodyReward(mel.rewardSpec, mel.name);
-    EventBus.emit('sound:melodyReward', { melody: mel.id, name: mel.name, got });
-  },
-
-  /**
-   * 结算旋律奖励（必须与 story.js 里 reward 文案一致）
-   * @param {object} spec - 奖励规格
-   * @param {string} name - 旋律名（提示用）
-   * @returns {string[]} 实际获得的内容
-   */
-  grantMelodyReward(spec, name) {
-    const got = [];
-    if (!spec || typeof G === 'undefined') {
-      return got;
-    }
-    // 金币 / 灵魂
-    if (spec.gold) { G.gold += spec.gold;G.waveSpentGold-=spec.gold;got.push('+' + spec.gold + '💰'); }
-    if (spec.souls) { G.souls += spec.souls;G.waveSpentSouls-=spec.souls;got.push('+' + spec.souls + '🔮'); }
-    // 床铺回满
-    if (spec.healBed && G.bed) { G.bed.hp = G.bed.maxHp; got.push('床铺回满'); }
-    // 全体修复
-    if (spec.healAll) {
-      G.buildings.forEach(b => { b.hp = b.maxHp; });
-      G.doors.forEach(d => { d.hp = d.maxHp; d.broken = false; });
-      if (G.bed) { G.bed.hp = G.bed.maxHp; }
-      got.push('全建筑回满');
-    }
-    // 超频
-    if (spec.overclock) { G.buff.overclock = Math.max(G.buff.overclock || 0, spec.overclock); got.push('超频 ' + spec.overclock + 's'); }
-    // 持续若干波的炮塔增益
-    if (spec.dmgMul || spec.rateMul || spec.waves) {
-      G.melodyBuff = {
-        dmgMul: spec.dmgMul || 1,
-        rateMul: spec.rateMul || 1,
-        wavesLeft: spec.waves || 1,
-      };
-      if (spec.dmgMul) got.push('炮塔伤害 ×' + spec.dmgMul + '（' + (spec.waves || 1) + ' 波）');
-    }
-    // 元素共鸣：全场冰火双伤
-    if (spec.nova && typeof applyDamage === 'function' && G.enemies) {
-      G.enemies.slice().forEach(e => {
-        if (e.dead) return;
-        if (spec.nova.frost) applyDamage(e, spec.nova.frost, 'frost', null);
-        if (!e.dead && spec.nova.fire) applyDamage(e, spec.nova.fire, 'fire', null);
-      });
-      got.push('元素共鸣');
-    }
-    // 奇点风暴：全场定身 + 能量伤害
-    if (spec.storm && G.enemies) {
-      G.enemies.slice().forEach(e => {
-        if (e.dead) return;
-        e.stun = Math.max(e.stun || 0, spec.storm.stun || 3);
-        if (spec.storm.energy && typeof applyDamage === 'function') applyDamage(e, spec.storm.energy, 'energy', null);
-      });
-      if (typeof shakeBy === 'function') shakeBy(16);
-      got.push('奇点风暴');
-    }
-    // 指定品质的记忆碎片
-    if (spec.fragment && typeof DreamFragments !== 'undefined') {
-      const f = DreamFragments.grantRandomFragment(spec.fragment);
-      if (f) got.push('碎片「' + f.name + '」');
-    }
-
-    const line = '🎵 ' + (name || '隐藏旋律') + '：' + (got.length ? got.join(' + ') : '旋律回响');
-    if (typeof addText === 'function' && typeof ROOM_X0 !== 'undefined') {
-      addText(ROOM_X0 + 300, 250, line, '#ffd166', true);
-    }
-    if (got.length && typeof setTip === 'function') setTip(line, 4);
-    return got;
   },
 
   /**
@@ -1459,7 +1377,7 @@ const DreamSound = {
 
 
 /* ============================================================
- *  8. 不战而胜系统 MercyPath
+ *  8. 梦魇回声 MercyPath
  *  管理"理解"路线
  * ============================================================ */
 
@@ -1476,8 +1394,6 @@ const MercyPath = {
         { speaker: '你', text: '别怕，你只是迷失在梦境里了。' },
         { speaker: '幽灵', text: '梦……对，我想起来了。谢谢你。' },
       ],
-      reward: { gold: 200, soul: 10 },
-      unlockText: '解锁剧情：「迷失者的归途」',
     },
     {
       id: 'mercy_spirit',
@@ -1487,10 +1403,8 @@ const MercyPath = {
       dialogue: [
         { speaker: '灵', text: '请不要伤害他们……他们只是害怕。' },
         { speaker: '你', text: '我理解。但我也要保护自己的家园。' },
-        { speaker: '灵', text: '如果可以……我会让他们离开。' },
+        { speaker: '灵', text: '我只记得有人说过，别把我落下。' },
       ],
-      reward: { gold: 350, soul: 18 },
-      unlockText: '解锁剧情：「非暴力之盾」',
     },
     {
       id: 'mercy_shadow',
@@ -1500,10 +1414,8 @@ const MercyPath = {
       dialogue: [
         { speaker: '影卫', text: '……（沉默地挡在前方）' },
         { speaker: '你', text: '你是在保护它们吗？' },
-        { speaker: '影卫', text: '……（缓缓让开道路）' },
+        { speaker: '影卫', text: '……（它的影子轻轻点了点头）' },
       ],
-      reward: { gold: 500, soul: 25 },
-      unlockText: '解锁剧情：「沉默的守护者」',
     },
     {
       id: 'mercy_wraith',
@@ -1513,10 +1425,8 @@ const MercyPath = {
       dialogue: [
         { speaker: '怨灵', text: '我不想诅咒任何人……这只是痛苦的溢出。' },
         { speaker: '你', text: '让我帮你化解这份痛苦。' },
-        { speaker: '怨灵', text: '……谢谢你。终于可以安息了。' },
+        { speaker: '怨灵', text: '……谢谢你。有人能听清我说话。' },
       ],
-      reward: { gold: 400, soul: 20, bonus: 'removeCurses' },
-      unlockText: '解锁剧情：「化解怨恨」',
     },
     {
       id: 'mercy_adaptive',
@@ -1528,13 +1438,13 @@ const MercyPath = {
         { speaker: '你', text: '也许我们可以找到一种不变的东西。' },
         { speaker: '适应者', text: '不变的？……（安静下来）原来如此。' },
       ],
-      reward: { gold: 600, soul: 30 },
-      unlockText: '解锁剧情：「变化中的恒常」',
     },
   ],
 
   /** @type {Set<string>} 已完成的理解事件 ID */
   _completed: null,
+  // Track seen actors outside the combat object graph.
+  _offered: new WeakSet(),
 
   /** @type {object|null} 当前进行中的对话 */
   _activeDialogue: null,
@@ -1555,6 +1465,7 @@ const MercyPath = {
    */
   init() {
     this._completed = new Set();
+    this._offered = new WeakSet();
     this._activeDialogue = null;
     this._dialogueStep = 0;
     this._lastMercyWave = -99;
@@ -1579,10 +1490,8 @@ const MercyPath = {
         desc: s.desc,
         dialogue: [
           { speaker: '旁白', text: s.dialogue || s.desc },
-          { speaker: '你', text: '……我理解你。你不用再战斗了。' },
+          { speaker: '你', text: '你说的那句话，我听见了。' },
         ],
-        reward: { text: s.reward || '' },   // 文案型奖励：交给 applyStoryEffect 结算，保证「说到做到」
-        unlockText: s.unlockText || ('解锁剧情：' + s.name),
       });
     });
   },
@@ -1595,16 +1504,16 @@ const MercyPath = {
    */
   tryTrigger(enemy) {
     if (!StoryFlow.allowed()) return false;
-    if (!enemy || enemy.dead || enemy.mercyOffered || enemy.boss) return false;
+    if (!enemy || enemy.dead || this._offered.has(enemy) || enemy.boss) return false;
     if (this._activeDialogue) return false;
     if (this._completed && this._completed.has('__all__')) return false;
     const wave = (typeof G !== 'undefined') ? (G.wave || 1) : 1;
     if (wave < this.MIN_WAVE) return false;
     if (wave - this._lastMercyWave < this.WAVE_GAP) return false;
     if (!this.checkMercy(enemy)) return false;
-    // 通过资格判定后再标记：旧实现在掷骰前就把敌人标记为「已发起」，一次失败=永远错过
-    enemy.mercyOffered = true;
-    if (Math.random() > this.CHANCE) return false;
+    // A presentation-only roll: skipping or listening must not consume combat RNG.
+    this._offered.add(enemy);
+    if (PresentationRandom.next('ui') > this.CHANCE) return false;
     this._lastMercyWave = wave;
     return this.startMercyDialogue(enemy);
   },
@@ -1616,8 +1525,11 @@ const MercyPath = {
    */
   checkMercy(enemy) {
     if (!enemy || enemy.dead) return null;
+    // Skip settles this story ID without crediting the diary. Do not claim
+    // the dialogue slot for an event the story layer will refuse to reopen.
     const encounter = this.MERCY_ENCOUNTERS.find(m =>
-      m.enemyType === enemy.type && !this._completed.has(m.id)
+      m.enemyType === enemy.type && !this._completed.has(m.id) &&
+      !G?.storyState?.events?.['mercy:' + m.id]
     );
     return encounter || null;
   },
@@ -1628,6 +1540,7 @@ const MercyPath = {
    * @returns {boolean} 是否成功开始
    */
   startMercyDialogue(enemy) {
+    if (!StoryFlow.allowed() || this._activeDialogue) return false;
     const encounter = this.checkMercy(enemy);
     if (!encounter) return false;
     this._activeDialogue = { encounter, enemy };
@@ -1658,63 +1571,19 @@ const MercyPath = {
     return line;
   },
 
-  /**
-   * 拒绝理解（玩家选择攻击）：恢复战斗，不再给这只梦魇机会
-   * @returns {object|null} 被拒绝的遭遇
-   */
-  refuseMercy() {
-    if (!this._activeDialogue) return null;
-    const enc = this._activeDialogue.encounter;
-    const enemy = this._activeDialogue.enemy;
-    if (enemy) {
-      enemy.mercyOffered = true;
-      enemy.mercyAngry = true;   // 被拒绝后会狂暴一点，给玩家一点代价
-      enemy.dmg = (enemy.dmg || 0) * 1.25;
-    }
-    this._activeDialogue = null;
-    this._dialogueStep = 0;
-    EventBus.emit('mercy:refuse', { encounter: enc });
-    return enc;
-  },
-
-  /**
-   * 完成理解，获得奖励
-   * @param {string} encounterId - 理解事件 ID
-   * @returns {object|null} 奖励信息
-   */
-  completeMercy(encounterId) {
-    const encounter = this.MERCY_ENCOUNTERS.find(m => m.id === encounterId);
-    if (!encounter || this._completed.has(encounterId)) return null;
+  // Both responses finish the same memory, never the on-field enemy. No
+  // damage, anger, status cleanse, fragment, currency or battle event here.
+  answer(encounterId, listen) {
+    const encounter = this._activeDialogue?.encounter;
+    if (!encounter || encounter.id !== encounterId || this._completed.has(encounterId)) return null;
     this._completed.add(encounterId);
-
-    // 发放奖励
-    let got = [];
-    if (typeof G !== 'undefined') {
-      if (encounter.reward.gold) { G.gold += encounter.reward.gold; got.push('+' + encounter.reward.gold + '💰'); }
-      if (encounter.reward.soul) { G.souls += encounter.reward.soul; got.push('+' + encounter.reward.soul + '🔮'); }
-      // 特殊奖励：移除所有诅咒区域
-      if (encounter.reward.bonus === 'removeCurses' && G.effects) {
-        G.effects = G.effects.filter(e => e.type !== 'curse');
-        got.push('净化所有诅咒');
-      }
-      // 文案型奖励：由统一的效果解释器结算（未实现的部分会记进梦境日记，不会「说了不算」）
-      if (encounter.reward.text && typeof applyStoryEffect === 'function') {
-        const r = applyStoryEffect(encounter.reward.text);
-        if (r && r.got.length) got = got.concat(r.got);
-      }
-    }
-
-    // 让对应的敌人消失（理解后离开）
-    if (this._activeDialogue && this._activeDialogue.enemy) {
-      this._activeDialogue.enemy.dead = true;
-      this._activeDialogue.enemy.understood = true;
-    }
-
-    EventBus.emit('mercy:complete', { encounter, reward: encounter.reward, got });
     this._activeDialogue = null;
     this._dialogueStep = 0;
-    return { encounter, got };
+    EventBus.emit('mercy:complete', { encounter, listen });
+    return encounter;
   },
+  refuseMercy() { return this.answer(this._activeDialogue?.encounter.id, false); },
+  completeMercy(encounterId) { return this.answer(encounterId, true); },
 
   /**
    * 获取理解进度
@@ -1732,7 +1601,6 @@ const MercyPath = {
         name: m.name,
         desc: m.desc,
         completed: this._completed ? this._completed.has(m.id) : false,
-        unlockText: m.unlockText,
       })),
     };
   },
@@ -1853,7 +1721,7 @@ const DreamFragments = {
    * @returns {object|null} 碎片定义，或 null（已收集过）
    */
   collectFragment(fragmentId) {
-    // _collected 只在 initFragments 里建；剧情奖励/委托奖励可能在极端时序下先到，
+    // _collected 只在 initFragments 里建；击杀信物收集可能在极端时序下先到，
     // 这里兜底懒初始化，避免「读旧存档/未初始化时收集碎片直接抛错」
     if (!this._collected) this._collected = new Set();
     if (this._collected.has(fragmentId)) return null;
@@ -1890,7 +1758,7 @@ const DreamFragments = {
   },
 
   /**
-   * 直接授予一枚指定稀有度的碎片（旋律奖励 / 剧情奖励用）
+   * 直接授予一枚指定稀有度的碎片（仅用于明确的战斗掉落）
    * @param {string} rarity - 稀有度：common | rare | epic | legendary
    * @returns {object|null} 碎片定义，或 null（该稀有度已全收集）
    */
@@ -1977,7 +1845,7 @@ const DreamDiary = {
     // 自动监听其他系统的事件，写入日记
     EventBus.on('mercy:complete', (data) => {
       if (data && data.encounter) {
-        this.addEntry('mercy', '理解了「' + data.encounter.name + '」：' + data.encounter.desc);
+        this.addEntry('mercy', (data.listen ? '回应了「' : '听过了「') + data.encounter.name + '」：' + data.encounter.desc);
       }
     });
     EventBus.on('fragment:collect', (frag) => {
@@ -2010,8 +1878,8 @@ const DreamDiary = {
     EventBus.on('fourthWall:saveCorrupt', () => {
       this.addEntry('fourth', '存档出现了奇怪的波动……');
     });
-    EventBus.on('sound:secretMelody', () => {
-      this.addEntry('discover', '发现了一段隐藏的旋律，似乎触发了什么……');
+    EventBus.on('sound:secretMelody', mel => {
+      this.addEntry('discover', '听见旋律《' + mel.name + '》。' + (mel.story || ''));
     });
 
     EventBus.emit('diary:init', null);
@@ -2171,6 +2039,7 @@ const DreamEngine = {
   onWaveStart(waveNum) {
     if (!this._initialized) return;
 
+    NPCGuardians.staffWave(waveNum);
     // 第四面墙检查
     FourthWall.checkWave(waveNum);
 

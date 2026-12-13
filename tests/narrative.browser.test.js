@@ -10,7 +10,7 @@ const server=http.createServer((req,res)=>{const file=path.resolve(root,'.'+(req
   try{
     const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true}),errors=[];
     page.on('pageerror',e=>errors.push(e.message));await page.goto('http://127.0.0.1:'+server.address().port);
-    await page.locator('[data-experience="combat"]').tap();await page.locator('#phoneMenuStart').tap();
+    await page.locator('[data-experience="combat"]').tap();await page.locator('#phoneMenuStart').tap();await page.locator('#tutorialSkip').tap();
     await page.evaluate(()=>{paused=true;G.wave=60;DreamFragments.collectFragment('frag_3');showFragmentGallery();});
     assert.equal(await page.locator('.fragment-card[data-id="frag_3"] .fname').textContent(),'???');
     assert.ok((await page.locator('.fragment-card[data-id="frag_3"] .fmore').textContent()).includes('已收集'));

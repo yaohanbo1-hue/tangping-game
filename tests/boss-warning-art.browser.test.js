@@ -16,7 +16,7 @@ const server=http.createServer((req,res)=>{
       const context=await browser.newContext({viewport:phone?{width:390,height:844}:{width:1440,height:900},isMobile:phone,hasTouch:phone}),page=await context.newPage(),errors=[];
       page.on('pageerror',e=>errors.push(e.message));await page.goto('http://127.0.0.1:'+server.address().port);
       await page.locator('[data-experience="combat"]').click();
-      const start=page.locator('#phoneMenuStart');if(await start.isVisible())await start.click();else await page.locator('#btnStart').click();
+      const start=page.locator('#phoneMenuStart');if(await start.isVisible())await start.click();else await page.locator('#btnStart').click();await page.locator('#tutorialSkip').click();
       for(const key of ['lord','abyss','machine','void','final','final-bottom']){
         const sample=await page.evaluate(key=>{
           newGame();G.experience='combat';paused=true;Graphics.set('low');SFX.on=false;G.wave=40;G.state='wave';G.gold=G.power=1e6;
