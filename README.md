@@ -4,7 +4,7 @@
 
 ![HTML5](https://img.shields.io/badge/HTML5-Game-E34F26?style=flat-square&logo=html5&logoColor=white)
 ![JavaScript](https://img.shields.io/badge/JavaScript-ES6-F7DF1E?style=flat-square&logo=javascript&logoColor=black)
-![版本](https://img.shields.io/badge/version-2.1.0-blue?style=flat-square)
+![版本](https://img.shields.io/badge/version-2.2.0-blue?style=flat-square)
 ![单文件](https://img.shields.io/badge/单文件-开箱即玩-4CAF50?style=flat-square)
 ![零依赖](https://img.shields.io/badge/依赖-0-9C27B0?style=flat-square)
 ![GitHub Pages](https://img.shields.io/badge/GitHub-Pages-222222?style=flat-square&logo=github&logoColor=white)
@@ -21,6 +21,10 @@
 🎞️ **《第四只杯子》离线剧情预览**：主线搭配 12 段本次制作的原创动画，旧过场不随此预览分发。动画按需加载并支持触屏设备行内播放；素材无法播放时，仍可从文字继续。离线使用请让 HTML 和 `assets/story-original/` 保持相对位置。
 
 ---
+
+## v2.2.0 · 第四只杯子
+
+重做主线剧情与 12 段过场，加入开局可选引导、物证观察和线索手记，并优化手机操作与深层梦境读档。详见 [v2.2.0 更新说明](RELEASE_NOTES_2.2.0.md)。
 
 ## v2.1.0 守夜互动更新
 

@@ -1,6 +1,6 @@
 {
   "name": "shoudengren-nightmare-defense",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "scripts": {
     "test": "node tests/smoke.test.js && node tests/campaign.test.js && node tests/balance.test.js && node tests/economy.test.js && node tests/combat.test.js && node tests/buildings.test.js && node tests/visual-events.test.js && node tests/enemies.test.js && node tests/enemy-abilities.test.js && node tests/refinements.test.js && node tests/detail-consistency.test.js && node tests/presentation.test.js && node tests/telemetry.test.js && node tests/narrative.test.js && node tests/boss-encounters.test.js && node tests/knockback-bounds.test.js && node tests/resonance.test.js && node tests/reactions.test.js && node tests/meteor.test.js && node tests/lottery.test.js && node tests/enemy-counterplay.test.js && node tests/night-watch.test.js && node tests/hidden-secrets.test.js && node tests/immersion-integration.test.js && node tests/device-lab.test.js && node tests/build.test.js && node tests/license.test.js",
