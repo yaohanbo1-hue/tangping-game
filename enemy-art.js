@@ -2,7 +2,8 @@
 const EnemyArt = (() => {
   const TAU = Math.PI * 2, cache = new Map(), active = new Map(), deaths = [];
   const LIMIT = 64, INK = '#09131f', BONE = '#d7d1bc', METAL = '#52616e';
-  let builds = 0, bytes = 0, gameRef = null;
+  let builds = 0, bytes = 0, gameRef = null, lastUse = 0, observation = 0;
+  const still = {motion:false};
   const clamp01 = n => Math.max(0, Math.min(1, n));
   function mix(a, b, t) {
     const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
@@ -85,6 +86,119 @@ const EnemyArt = (() => {
   }
   function horns(c, color, height = 36) {
     for(const s of [-1,1]) path(c, [[s*8,-20],[s*16,-height],[s*24,-height-2],[s*17,-height+11],[s*20,-17]],color);
+  }
+  // These three silhouettes used to read as small spoked discs. Keep their
+  // identifying voids open at forecast size: jaws, rail, and three bells.
+  // Everything here is part of a cached texture, not a live particle layer.
+  function abyssMaw(c,color,phase){
+    const deep=mix(color,INK,.6),hide=mix(color,'#373345',.42),rim='#b199dc';
+    const jaw=phase*2;
+    for(const side of [-1,1]){
+      c.save();c.scale(side,1);
+      // Two curling hooks, with air between the hook and the upper jaw.
+      path(c,[[11,-24],[23,-40],[37,-44],[48,-39],[52,-28],[47,-18],[39,-17],
+        [35,-23],[41,-23],[43,-29],[37,-33],[30,-29],[25,-14]],hide,INK,2.8);
+      path(c,[[18,-27],[25,-38],[36,-42],[46,-37],[49,-29],[43,-35],[34,-37],[24,-24]],rim,null);
+      line(c,45,-28,42,-20,'#d3adcb',2);
+      // The lower pair trails down, unlike the radial limbs of the old seal.
+      path(c,[[22,-5],[35,3],[41,19],[48,22],[54,15],[53,29],[44,36],[34,31],
+        [29,21],[28,32],[21,42],[17,28]],deep,INK,2.3);
+      path(c,[[27,2],[33,6],[38,23],[45,28],[52,21],[48,31],[41,31],[33,26],[30,16]],'#8767b0',null);
+      for(const [x,y] of [[31,9],[34,17],[38,25]])oval(c,x,y,1.9,2,'#d0a5ac',deep);
+      if(phase>0)path(c,[[31,-7],[39,-12],[41,3],[50,0],[44,10],[33,5]],hide,rim,1.3);
+      c.restore();
+    }
+    path(c,[[-30,-8],[-22,-28],[-10,-35],[0,-31],[10,-35],[22,-28],[30,-8],
+      [25,16],[15,33],[0,43],[-15,33],[-25,16]],hide,rim,1.6);
+    path(c,[[-26,-10],[-16,-24],[0,-20],[16,-24],[26,-10],[20,16],[0,38],[-20,16]],'#843e69',deep,2);
+    path(c,[[-23,-9],[-13,-17],[0,-16],[13,-17],[23,-9],[17,15],[0,32],[-17,15]],'#090d1d',INK);
+    for(const side of [-1,1]){
+      c.save();c.scale(side,1);
+      path(c,[[8,-17],[16,-22],[22,-14],[12,7-jaw]],'#fff0c8',INK,1.8);
+      path(c,[[16,-20],[21,-14],[12,6-jaw]],'#b59c97',null);
+      path(c,[[1,-18],[8,-16],[5,-8]],BONE,INK,1);
+      path(c,[[17,15],[23,1],[15,8]],'#d2b3af',INK,1);
+      path(c,[[4,30],[10,11+jaw],[16,22]],BONE,INK,1.4);
+      line(c,23,-14,28,-5,rim,2);
+      if(phase>1)path(c,[[20,20],[15,36],[8,46],[26,35]],'#e4caa5',INK,1.5);
+      c.restore();
+    }
+    eye(c,0,-27,10,color);
+    if(phase>1){
+      line(c,-2,-36,-5,-43,'#e8cba8',2);line(c,2,-36,5,-43,'#e8cba8',2);
+    }
+  }
+  function machineCore(c,color,phase){
+    const shell=mix(color,'#537384',.42),steel='#a6c8d0',cold='#84edea',dark='#142532';
+    // A wide H profile: separated heat sinks and a horizontal luminous slit.
+    plate(c,-44,-11,88,22,dark);
+    for(const side of [-1,1]){
+      c.save();c.scale(side,1);
+      for(const y of [-6,0,6])line(c,20,y,43,y,y?'#ab8862':cold,2);
+      plate(c,34,-32,18,64,shell);
+      path(c,[[35,-29],[40,-35],[49,-35],[53,-28],[52,-18],[34,-18]],'#586675',INK,2);
+      line(c,37,-21,49,-21,steel,2.3);
+      plate(c,37,-14,13,28,dark);
+      for(const y of [-9,-3,3,9])line(c,40,y,47,y,phase>1?'#ffb676':steel,2.6);
+      path(c,[[35,18],[52,18],[52,29],[47,34],[38,34],[34,27]],'#3d5866',INK,2);
+      line(c,36,21,49,21,'#c7945d',2);
+      if(phase>0){
+        path(c,[[30,-22],[29,-34],[40,-42],[46,-41],[39,-33],[38,-25]],'#c88d59',INK,2);
+        line(c,31,-33,39,-39,'#ffdf9f',1.5);
+      }
+      if(phase>1)path(c,[[37,22],[51,22],[46,28],[36,28]],'#f5be70',INK,1.4);
+      c.restore();
+    }
+    path(c,[[-25,-14],[-14,-26],[14,-26],[25,-14],[25,14],[14,26],[-14,26],[-25,14]],shell,INK,3);
+    path(c,[[-24,-14],[-13,-25],[13,-25],[24,-14],[11,-18],[-11,-18]],steel,null);
+    path(c,[[-22,12],[-13,22],[13,22],[22,12],[9,15],[-9,15]],'#b68759',null);
+    plate(c,-23,-13,46,26,dark);
+    line(c,-19,0,19,0,'#122332',11);
+    line(c,-19,0,19,0,cold,4);
+    path(c,[[-12,0],[0,-13],[12,0],[0,13]],'#244756',INK,2);
+    path(c,[[-7,0],[0,-9],[7,0],[0,9]],phase>1?'#ffd18d':cold,steel,1.5);
+    line(c,-3,0,3,0,INK,2.5);
+    for(const x of [-9,0,9])line(c,x,-21,x+2,-17,dark,2.2);
+  }
+  function toll(c,x,y,active=false){
+    c.save();c.translate(x,y);
+    line(c,0,x?-7:-10,0,2,'#efc48a',2);
+    path(c,[[-9,12],[-6,7],[-5,1],[0,-2],[5,1],[6,7],[9,12]],active?'#fff2bc':'#bb7a45',INK,2);
+    path(c,[[-6,9],[-4,2],[0,0],[1,9]],active?'#fffadd':'#f6ca83',null);
+    line(c,-8,11,8,11,active?'#fffdf0':'#efb875',2);
+    oval(c,0,14,2.4,2.2,active?'#fffdf0':'#d89654',INK);
+    if(active)for(const s of [-1,1]){
+      line(c,s*8,5,s*12,1,INK,4);line(c,s*8,5,s*12,1,'#fff1b7',2.2);
+      line(c,s*10,10,s*13,10,'#fff1b7',2);
+    }
+    c.restore();
+  }
+  function finalClock(c,color,phase){
+    const brass='#e0b271',dark='#491e30',red=mix(color,'#b45a53',.35);
+    // An open belfry above, a single scarlet eye and three pendants below.
+    arc(c,0,-3,38,Math.PI,TAU,INK,10);arc(c,0,-3,38,Math.PI,TAU,brass,5);
+    arc(c,0,-3,32,3.22,TAU-.08,'#985f4f',1.8);
+    path(c,[[0,-46],[7,-40],[0,-29],[-7,-40]],'#f8dba3',INK,1.8);
+    for(const s of [-1,1]){
+      c.save();c.scale(s,1);
+      line(c,29,-22,44,-22,brass,2.5);
+      line(c,44,-22,44,-6,'#b68a56',2.3);
+      path(c,[[38,-7],[44,-14],[50,-7],[44,3]],red,brass,1.4);
+      for(const a of [.15,.45,.93,1.18])line(c,35*Math.cos(a),-3-35*Math.sin(a),40*Math.cos(a),-3-40*Math.sin(a),dark,2);
+      if(phase>0)path(c,[[37,-22],[48,-30],[47,-19],[40,-14]],red,brass,1.6);
+      if(phase>1)path(c,[[18,-36],[23,-43],[31,-42],[28,-31]],brass,INK,1.8);
+      c.restore();
+    }
+    path(c,[[-32,-4],[-16,-21],[0,-25],[16,-21],[32,-4],[26,12],[0,22],[-26,12]],dark,INK,3);
+    path(c,[[-29,-6],[-17,-20],[0,-25],[17,-20],[29,-6],[13,-16],[-13,-16]],red,brass,1.5);
+    eye(c,0,-2,28,color);
+    for(const s of [-1,1]){
+      path(c,[[s*3,19],[s*20,13],[s*36,10],[s*51,10],[s*44,17],[s*17,18]],dark,INK,2);
+      line(c,s*3,19,s*45,15,brass,2.4);
+      if(phase>2)path(c,[[s*23,13],[s*35,1],[s*39,11],[s*54,4],[s*49,14]],red,brass,1.8);
+    }
+    for(const i of [-1,0,1])toll(c,i*34,i?22:28);
+    if(phase>2)path(c,[[0,13],[6,20],[0,27],[-6,20]],'#ffcf84',INK,1.5);
   }
   function body(c, id, color, phase) {
     const skin = mix(color,'#34404c',.58), light = mix(color,BONE,.42), deep = mix(color,INK,.62);
@@ -207,43 +321,88 @@ const EnemyArt = (() => {
         path(c,[[-18,-26],[-20,-44],[-8,-34],[0,-47],[9,-34],[23,-44],[18,-24]],'#b39a70');
         for(const s of [-1,1]){path(c,[[s*25,-9],[s*48,9],[s*43,33],[s*32,19],[s*21,27]],skin,light);line(c,s*27,-7,s*39,24,'#b39a70',2);}
         path(c,[[-22,10],[0,26],[22,10],[15,30],[0,37],[-15,30]],'#82745f',BONE,1);eye(c,0,17,10,color);oval(c,0,-38,3,4,color,BONE);break;
-      case 'abyss':
-        for(let i=0;i<8;i++){const a=i*TAU/8;c.save();c.rotate(a);path(c,[[16,-9],[35,-16],[51,-7],[42,3],[53,13],[37,9],[24,13]],skin,light);
-          line(c,22,5,38,-3,deep,3);for(const [x,y]of [[30,7],[38,5],[45,10]])oval(c,x,y,2,2.7,mix(color,BONE,.55),deep);c.restore();}
-        oval(c,0,0,29,33,deep,light);oval(c,0,0,20,27,INK);
-        for(let i=0;i<10;i++){const a=i*TAU/10;path(c,[[Math.cos(a)*23,Math.sin(a)*27],[Math.cos(a+.2)*11,Math.sin(a+.2)*16],[Math.cos(a+.4)*23,Math.sin(a+.4)*27]],BONE);}eye(c,0,-23,7,color);break;
-      case 'machine':
-        for(let i=0;i<3;i++){c.save();c.rotate(i*TAU/3);plate(c,19,-13,32,26,skin);plate(c,40,-18,13,36,deep);line(c,43,-10,43,10,color,3);
-          for(const x of [27,32,37])line(c,x,-6,x,6,INK,2);c.restore();}
-        oval(c,0,0,30,30,METAL,light);oval(c,0,0,25,25,deep,BONE);
-        for(let i=0;i<12;i++){const a=i*TAU/12;line(c,Math.cos(a)*25,Math.sin(a)*25,Math.cos(a)*29,Math.sin(a)*29,i%3?light:color,2);}
-        oval(c,0,0,22,22,INK,light);eye(c,0,0,19,color);break;
+      case 'abyss': return abyssMaw(c,color,phase);
+      case 'machine': return machineCore(c,color,phase);
       case 'void':
         for(const s of [-1,1])path(c,[[s*6,-43],[s*35,-31],[s*46,-3],[s*34,28],[s*11,44],[s*24,14],[s*19,-10]],skin,light);
         for(const s of [-1,1]){path(c,[[s*12,-37],[s*31,-28],[s*39,-3],[s*29,23],[s*22,29],[s*29,8],[s*27,-13]],deep,null);line(c,s*29,-20,s*34,-5,light,1.5);}
         cloak(c,INK,19,28);mask(c,0,-4,12,'#b39ccd',true);for(const [x,y]of [[-40,33],[38,-37],[-16,-46]])path(c,[[x,y-8],[x+5,y],[x,y+9],[x-5,y]],light);break;
-      case 'final':
-        for(let i=0;i<12;i++){c.save();c.rotate(i*TAU/12);path(c,[[31,-3],[48,-5],[55,0],[48,5],[31,3]],i%3?'#7e5961':'#c2a16e',light,1);c.restore();}
-        cloak(c,deep,31,43);horns(c,BONE,48);oval(c,0,-1,34,28,skin,light);oval(c,0,-1,30,24,deep,'#c2a16e');
-        for(let i=0;i<12;i++){const a=i*TAU/12;line(c,Math.cos(a)*29,-1+Math.sin(a)*23,Math.cos(a)*33,-1+Math.sin(a)*27,i%3?light:BONE,1.5);}eye(c,0,-1,28,color);
-        for(const s of [-1,1]){line(c,s*22,25,s*37,39,BONE,3);line(c,s*37,39,s*43,26,BONE,2);}break;
+      case 'final': return finalClock(c,color,phase);
       default: cloak(c,skin);mask(c,0,-8,12,color);
     }
-    if(phase>0){
-      for(let i=0;i<phase+1;i++){const a=-Math.PI/2+i*TAU/(phase+1);path(c,[[Math.cos(a)*30,Math.sin(a)*30],[Math.cos(a)*40-3,Math.sin(a)*40],[Math.cos(a)*40+3,Math.sin(a)*40]],'#e4cda0',INK,1);}
-      line(c,-7,9,0,3,color,2);line(c,0,3,5,19,BONE,1.5);
+    // Phase scars stay on each creature's armour, never across its face.
+    if(phase>0&&(id==='lord'||id==='boss')){
+      for(const s of [-1,1]){
+        path(c,[[s*24,-8],[s*45,8],[s*39,15],[s*31,8]],'#cfac71',INK,1.8);
+        path(c,[[s*25,-4],[s*38,7],[s*31,7]],deep,null);
+        if(phase>1){
+          path(c,[[s*22,-8],[s*33,-21],[s*34,-9],[s*46,-8],[s*39,3]],deep,'#ebbc7b',1.8);
+          line(c,s*20,29,s*30,36,'#eebb7b',2);
+        }
+      }
+    }
+    if(phase>0&&id==='void'){
+      for(const s of [-1,1]){
+        path(c,[[s*22,-20],[s*33,-7],[s*26,17],[s*26,-5]],'#b7a8dc',INK,1.2);
+        if(phase>1){
+          path(c,[[s*26,-9],[s*48,-29],[s*42,-9],[s*32,4]],deep,'#aa9cc9',1.5);
+          path(c,[[s*32,7],[s*44,25],[s*32,21],[s*22,34]],'#9d8fbe',INK,1.5);
+        }
+      }
+    }
+  }
+  // Read the real warning. These inlaid marks have no timer, pulse or
+  // direction of their own, and disappear as soon as the warning is gone.
+  function windup(c,id,beat){
+    c.lineJoin='round';c.lineCap='round';
+    if(id==='final'){
+      const i=beat-1;
+      toll(c,i*34,i?22:28,true);
+    }else if(id==='machine'){
+      line(c,-23,0,23,0,INK,9);line(c,-22,0,22,0,'#e3ffff',4);
+      for(const s of [-1,1])line(c,s*17,-6,s*17,6,'#fff6dc',2.6);
+    }else if(id==='abyss'){
+      for(const s of [-1,1]){
+        path(c,[[s*16,-4],[s*3,7],[s*16,18],[s*16,11],[s*10,7],[s*16,3]],'#ffecb5',INK,1.5);
+      }
+      oval(c,0,7,2.4,2.4,'#fff7da');
+    }else if(id==='lord'){
+      for(const s of [-1,1]){
+        line(c,s*5,21,s*21,11,INK,6);line(c,s*5,21,s*21,11,'#ffe29a',3);
+        line(c,s*10,27,s*23,19,'#ffe29a',2.2);
+      }
+    }else if(id==='void'){
+      for(const s of [-1,1]){
+        line(c,s*19,-18,s*24,-3,'#f0eaff',3);
+        line(c,s*24,-3,s*17,16,'#f0eaff',3);
+      }
     }
   }
   function sprite(id, color, phase = 0) {
     const key=id+'|'+color+'|'+phase;
-    if(cache.has(key)){const value=cache.get(key);cache.delete(key);cache.set(key,value);return value;}
+    // A warm frame should not delete and reinsert a texture for every enemy.
+    // Preserve exact LRU order; scan at most LIMIT entries only on eviction.
+    const cached=cache.get(key);
+    if(cached){cached.used=++lastUse;return cached;}
     const boss=['lord','boss','abyss','machine','void','final'].includes(id), size=boss?160:112;
     const image=document.createElement('canvas');image.width=image.height=size;
     const c=image.getContext('2d');c.translate(size/2,size/2);body(c,id,color,phase);
     const hit=document.createElement('canvas');hit.width=hit.height=size;
-    const h=hit.getContext('2d');h.drawImage(image,0,0);h.globalCompositeOperation='source-in';h.fillStyle='#e8e5d4';h.fillRect(0,0,size,size);
-    const item={image,hit,size,bytes:size*size*8};
-    while(cache.size && (cache.size>=LIMIT || bytes+item.bytes>8e6)){const first=cache.keys().next().value;bytes-=cache.get(first).bytes;cache.delete(first);}
+    const h=hit.getContext('2d');h.drawImage(image,0,0);h.globalCompositeOperation='source-in';
+    if(boss){
+      // Keep the face dark enough to read through hits. The outer shell
+      // still takes the existing flash; no animation or damage timing changes.
+      const wash=h.createRadialGradient(80,77,8,80,77,44);
+      wash.addColorStop(0,'#e8e5d410');wash.addColorStop(.48,'#e8e5d433');wash.addColorStop(1,'#e8e5d4');
+      h.fillStyle=wash;
+    }else h.fillStyle='#e8e5d4';
+    h.fillRect(0,0,size,size);
+    const item={image,hit,size,bytes:size*size*8,used:++lastUse};
+    while(cache.size && (cache.size>=LIMIT || bytes+item.bytes>8e6)){
+      let oldest,stamp=Infinity;
+      for(const [k,v] of cache)if(v.used<stamp){stamp=v.used;oldest=k;}
+      bytes-=cache.get(oldest).bytes;cache.delete(oldest);
+    }
     cache.set(key,item);bytes+=item.bytes;builds++;return item;
   }
   function mark(c, key, x, y, size = 7, color = '#d0b87c') {
@@ -276,15 +435,44 @@ const EnemyArt = (() => {
     if(e.def.flying && moving){c.save();c.scale(1+Math.sin(time*10)*.035,1);c.drawImage(texture.image,-texture.size/2,-texture.size/2);c.restore();}
     else c.drawImage(texture.image,-texture.size/2,-texture.size/2);
     if(e.hitFlash>0 && options.flash!==0){c.globalAlpha*=Math.min(.65,e.hitFlash*4)*(options.flash==null?1:options.flash);c.drawImage(texture.hit,-texture.size/2,-texture.size/2);}
+    if(e.boss && e.encounter?.cast && !options.frozen && typeof enemyCastCue==='function' && enemyCastCue(e)){
+      c.globalAlpha=Number.isFinite(e.alpha)?e.alpha:1;
+      windup(c,id,e.encounter.cast.beat||0);
+    }
     c.restore();
   }
   function observe(c,enemies,time,dt,options={}) {
     if(gameRef!==options.game){active.clear();deaths.length=0;gameRef=options.game;}
-    for(const state of active.values())state.seen=false;
-    for(const e of enemies){if(e.dead)continue;const state=active.get(e)||{};Object.assign(state,{seen:true,x:e.x,y:e.y,r:e.r,type:e.type,boss:e.boss,bossKey:e.bossKey,phase:e.phase,def:e.def,alpha:e.alpha});active.set(e,state);}
-    for(const [entity,state]of active)if(!state.seen){if(entity.dead && deaths.length<40)deaths.push({...state,life:.4});active.delete(entity);}
-    for(let i=deaths.length-1;i>=0;i--){const d=deaths[i];d.life-=dt;if(d.life<=0){deaths.splice(i,1);continue;}
-      const p=d.life/.4;c.save();c.translate(d.x,d.y);if(options.motion!==false)c.scale(1+(1-p)*.15,p*.5+.5);draw(c,{...d,x:0,y:0,alpha:p*.45,hitFlash:0},time,dt,{motion:false});c.restore();}
+    // Keep the last displayed pose per identity, never write to a simulation
+    // entity. Only sweep if an old identity was missed (even on equal-size swaps).
+    const frame=++observation;
+    let live=0;
+    for(const e of enemies){
+      if(e.dead)continue;
+      let state=active.get(e);
+      if(!state){state={};active.set(e,state);}
+      if(state.seen!==frame)live++;
+      state.seen=frame;state.x=e.x;state.y=e.y;state.r=e.r;state.type=e.type;
+      state.boss=e.boss;state.bossKey=e.bossKey;state.phase=e.phase;state.def=e.def;
+    }
+    if(live!==active.size)for(const [entity,state] of active){
+      if(state.seen===frame)continue;
+      active.delete(entity);
+      if(entity.dead && deaths.length<40){
+        // This detached snapshot is now the ghost; draw it around its local origin.
+        state.originX=state.x;state.originY=state.y;state.x=state.y=state.hitFlash=0;
+        state.life=.4;deaths.push(state);
+      }
+    }
+    for(let i=deaths.length-1;i>=0;i--){
+      const d=deaths[i];d.life-=dt;
+      if(d.life<=0){deaths.splice(i,1);continue;}
+      const p=d.life/.4;
+      d.alpha=p*.45;
+      c.save();c.translate(d.originX,d.originY);
+      if(options.motion!==false)c.scale(1+(1-p)*.15,p*.5+.5);
+      draw(c,d,time,dt,still);c.restore();
+    }
   }
   function preview(c,id,x,y,r=27,phase=0){const def=BOSS_DEFS[id]||ENEMY_DEFS[id]||ENEMY_DEFS.grunt;draw(c,{type:id,boss:!!BOSS_DEFS[id],bossKey:id,def,x,y,r,phase,alpha:1,hitFlash:0,state:'idle'},0,0,{motion:false});}
   return {draw,observe,mark,preview,stats:()=>({entries:cache.size,bytes,builds,limit:LIMIT,deaths:deaths.length,observed:active.size})};

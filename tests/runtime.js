@@ -10,7 +10,9 @@ function createGame(seed = 1) {
   function element() {
     return { style: { display: 'none', setProperty() {} }, dataset: {}, classList: { add() {}, remove() {}, toggle() {} },
       textContent: '', innerHTML: '', value: '', children: [], offsetWidth: 1280,
-      setAttribute() {}, removeAttribute() {}, remove() {}, pause() {}, load() {}, play() { return Promise.resolve(); }, appendChild(el) { this.children.push(el); }, removeChild() {},
+      setAttribute() {}, removeAttribute() {}, remove() {}, pause() {}, load() {}, play() { return Promise.resolve(); }, get firstChild() { return this.children[0] || null; },
+      appendChild(el) { this.children.push(el); el.parentNode=this; return el; },
+      removeChild(el) { const i=this.children.indexOf(el); if(i>=0){this.children.splice(i,1);el.parentNode=null;} return el; },
       querySelector(selector) { if (selector === 'video') return this.children.find(el => el.tagName === 'video') || null; return element(); }, querySelectorAll() { return []; }, contains() { return true; } };
   }
   const document = {

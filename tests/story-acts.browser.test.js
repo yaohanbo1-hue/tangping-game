@@ -8,7 +8,7 @@ const root=path.resolve(__dirname,'..'),out=path.join(root,'artifacts','story-ac
   for(const [name,viewport,phone,large]of [['desktop',{width:1440,height:900},false,false],['phone',{width:390,height:844},true,false],['small-large',{width:320,height:568},true,true]]){
    const context=await browser.newContext({viewport,isMobile:phone,hasTouch:phone}),page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
    await page.goto('http://127.0.0.1:'+server.address().port+'/game');await page.locator('[data-experience="story"]').click();
-   await page.locator(phone?'#phoneMenuStart':'#btnStart').click();
+   await page.locator(phone?'#phoneMenuStart':'#btnStart').click();await page.locator('#tutorialSkip').click();
    if(await page.locator('#tutorialSkip').isVisible())await page.locator('#tutorialSkip').click();
    await page.evaluate(large=>{hideStoryDialog();G.experience='story';StoryFlow.setPlayback(true);Accessibility.set('textSize',large?'large':'normal');SFX.on=false;Music.on=true;Music.unlocked=true;Music.volume=.37;},large);
    for(const [index,wave]of [1,13,32,48,55].entries()){

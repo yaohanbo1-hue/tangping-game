@@ -1,0 +1,128 @@
+{
+  "title": "守灯人：梦魇防线 · 三点零七分",
+  "format": "H.264 High@3.1, 1280×720, 24p, yuv420p, BT.709 matrix, MP4 fast start",
+  "audio": null,
+  "notes": "无内嵌声轨；由游戏负责配乐。按原始场景表顺序列出，非波次排序。rain_after 用于四种结局。",
+  "scenes": [
+    {
+      "sceneId": "wake_0307",
+      "wave": 1,
+      "video": "assets/story-original/01-wake_0307.mp4",
+      "seconds": 7,
+      "frames": 168,
+      "alt": "雨夜，吊灯熄灭，挂钟停在三点零七。门上接连晃过三道光。",
+      "bytes": 1716384,
+      "sha256": "a851a32188d06b5731102a001210027f4b55bd8ff5ff8f21b1e6b1e180aff771"
+    },
+    {
+      "sceneId": "bedside_fourth",
+      "wave": 6,
+      "video": "assets/story-original/02-bedside_fourth.mp4",
+      "seconds": 7,
+      "frames": 168,
+      "alt": "三下轻响过后，桌边还有一声短促的回弹，暗处的方键抬了起来。",
+      "bytes": 1675479,
+      "sha256": "676397051ad9f6628040c449789178923d747e3348ffc4f455e0a5db1b67a991"
+    },
+    {
+      "sceneId": "first_return",
+      "wave": 11,
+      "video": "assets/story-original/03-first_return.mp4",
+      "seconds": 7,
+      "frames": 168,
+      "alt": "楼梯口传来暖黄的光，一只手提着灯，从低处一步一步向上。",
+      "bytes": 1596463,
+      "sha256": "3409049826497a70fc9908c6419131ec7f12d5d8e2606f37d95d3a96bd639ed6"
+    },
+    {
+      "sceneId": "ledger_reversed",
+      "wave": 13,
+      "video": "assets/story-original/04-ledger_reversed.mp4",
+      "seconds": 7,
+      "frames": 168,
+      "alt": "水珠落在值夜簿上，潮湿的纸角翻动，前三格有名字，斜光照到空白的第四格和纸上压痕。",
+      "bytes": 1627559,
+      "sha256": "d5df285a71c82ce49a307d0d02315c1d15dc6178133eb999d8ba806c0f33a5b1"
+    },
+    {
+      "sceneId": "mirror_bed",
+      "wave": 32,
+      "video": "assets/story-original/05-mirror_bed.mp4",
+      "seconds": 7,
+      "frames": 168,
+      "alt": "镜上的雾散开，被沿旁的枕头仍有凹痕。帘子一动，镜中的床又被挡住。",
+      "bytes": 1640002,
+      "sha256": "e9f77bc936b19b09baebab6f880812672d497a3b8ed16f9c837ccc63f34c2263"
+    },
+    {
+      "sceneId": "missing_seven",
+      "wave": 19,
+      "video": "assets/story-original/06-missing_seven.mp4",
+      "seconds": 7,
+      "frames": 168,
+      "alt": "挂钟仍停在三点零七，弧线逐格标出七分钟。纸上多了第二个时刻：三点十四。",
+      "bytes": 1630105,
+      "sha256": "c218bc6b19cee365b5b565bb897b40b6949de2850104704f1cfa7415eb910855"
+    },
+    {
+      "sceneId": "lamp_returns",
+      "wave": 48,
+      "video": "assets/story-original/07-lamp_returns.mp4",
+      "seconds": 7,
+      "frames": 168,
+      "alt": "一只手把灯轻放在床旁。光沿被子铺开，照出第四道褶痕。",
+      "bytes": 1773739,
+      "sha256": "eaa3ad5e696a77f631c391d09fb31287d35e3d2a150613d07a97df3b7c73ba5c"
+    },
+    {
+      "sceneId": "looping_hallway",
+      "wave": 26,
+      "video": "assets/story-original/08-looping_hallway.mp4",
+      "seconds": 8,
+      "frames": 192,
+      "alt": "越过一扇又一扇门，同一块缺了右下角的黄铜牌总在前面。尽头透出一线光。",
+      "bytes": 2686434,
+      "sha256": "22ac13ca930640a2b55f79c1262df97e8229ea4dad38ea719960c6cee6f74495"
+    },
+    {
+      "sceneId": "unfinished_message",
+      "wave": 52,
+      "video": "assets/story-original/09-unfinished_message.mp4",
+      "seconds": 7,
+      "frames": 168,
+      "alt": "录音机的卷轴转动，播放计时跳到六分五十九秒卡住。指示灯还亮着。",
+      "bytes": 2007929,
+      "sha256": "3e5615be8a834051b0621f7594a75a7ccc2e1c8e9dc832d8bf5d3142c1f2dfcd"
+    },
+    {
+      "sceneId": "truth_wave55",
+      "wave": 55,
+      "video": "assets/story-original/10-truth_wave55.mp4",
+      "seconds": 12,
+      "frames": 288,
+      "alt": "录音过了七分钟，三个人提灯回来。第四个人仍睡在被子里，腕上的铜扣在灯下闪了一下。",
+      "bytes": 3287869,
+      "sha256": "79c70ce524b3f9a4c3f68ba1ec9ee0d82a7b46188403dcc17e61829d376280fb"
+    },
+    {
+      "sceneId": "morning_door",
+      "wave": 60,
+      "video": "assets/story-original/11-morning_door.mp4",
+      "seconds": 9,
+      "frames": 216,
+      "alt": "早晨，床栏响了三下。梦里，戴铜扣手环的人从门里只回敲了一下，暖光漫过地面。",
+      "bytes": 2050345,
+      "sha256": "a627000caa248e892dbb2b0e7f86980c4d43d005eac8654b9466e792ef458b3f"
+    },
+    {
+      "sceneId": "rain_after",
+      "wave": null,
+      "video": "assets/story-original/12-rain_after.mp4",
+      "seconds": 9,
+      "frames": 216,
+      "alt": "雨停了。清晨，四只搪瓷杯排在窗边，其中一只蓝边缺了一小块，帘子还在动。",
+      "bytes": 2361387,
+      "sha256": "1afa23b7c70f6d5c14c3ccb8ff7283ccf350ed71495a4132800d7303e7a885fb"
+    }
+  ]
+}

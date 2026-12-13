@@ -55,18 +55,39 @@ const SaveSystem = {
 
   /* ---------------- 槽位读写 ---------------- */
 
-  list() {
+  // Store.get intentionally merges a missing key and blocked storage. When
+  // selecting a destination we need all three states: missing / present / unknown.
+  _slotRaw(slot) {
+    try { return localStorage.getItem(this.KEY(slot)); }
+    catch (e) { return undefined; }
+  },
+
+  importSlot() {
+    for (let slot = 1; slot <= this.SLOTS; slot++) {
+      const raw = this._slotRaw(slot);
+      if (raw === undefined) return { ok: false, reason: 'storage-blocked' };
+      if (raw === null) return { ok: true, slot };
+    }
+    return { ok: false, reason: 'full' };
+  },
+
+  // 可选输出用于面板确认：摘要和被确认的原始字节必须来自同一次读取。
+  list(snapshot) {
     const out = [];
     for (let s = 0; s <= this.SLOTS; s++) {
-      const raw = Store.get(this.KEY(s), null);
+      const raw = this._slotRaw(s);
+      if (Array.isArray(snapshot)) snapshot[s] = raw;
       let info = null;
-      if (raw) {
+      if (raw === undefined) info = { broken: true, unavailable: true };
+      else if (raw !== null) {
         try {
           const parsed = JSON.parse(raw);
           // 老版本存档没有 meta 摘要，直接取 d.meta 会让槽位在面板里显示成「空」。
           // 先走一遍迁移，再按需现算一份摘要。
           const d = this.migrate(parsed) || parsed;
-          info = (d && d.meta) ? d.meta : (d && d.run ? this._metaOf(d) : { broken: true });
+          info = d && d.run && Number.isFinite(Number(d.run.wave))
+            ? (d.meta && Number.isFinite(Number(d.meta.wave)) ? d.meta : this._metaOf(d))
+            : { broken: true };
           // 未来版本的存档迁移不了：标成 tooNew，让面板提示「来自新版本」而不是当成空槽。
           if (info && !info.broken && parsed && typeof parsed.v === 'number' && parsed.v > this.VERSION) info.tooNew = true;
         } catch (e) { info = { broken: true }; }
@@ -145,7 +166,7 @@ const SaveSystem = {
         experience: d.run.experience === 'combat' ? 'combat' : 'story',
         resumeWave: !!d.run.resumeWave || d.run.state === 'wave',
       });
-      const migrated = Object.assign({}, d, { v: this.VERSION, run: migratedRun });
+      const migrated = Object.assign({}, d, { v: this.VERSION, migratedFrom: d.v, run: migratedRun });
       migrated.meta = Object.assign({}, migrated.meta || {}, this._metaOf(migrated));
       return migrated;
     }
@@ -221,12 +242,36 @@ const SaveSystem = {
         if (b && (!isFinite(b.c) || !isFinite(b.r) || b.c < 0 || b.c >= COLS || b.r < 0 || b.r >= ROWS)) issues.push('第 ' + i + ' 座建筑坐标越界');
       });
     }
-    if (d.doors !== undefined && !Array.isArray(d.doors)) issues.push('doors 不是数组');
+    // 旧单槽 v2 可以不记录门，迁移后用 null 表示。数组里的坏条目不是缺省值。
+    if (d.doors !== undefined && !(d.migratedFrom === 2 && d.doors === null)) {
+      if (!Array.isArray(d.doors)) issues.push('doors 不是数组');
+      else d.doors.forEach((door, i) => {
+        if (!door || typeof door !== 'object' || Array.isArray(door)) issues.push('第 ' + (i + 1) + ' 路门结构异常');
+      });
+    }
     if (d.progress && d.progress.tech && typeof d.progress.tech !== 'object') issues.push('tech 结构异常');
     return { ok: issues.length === 0, issues };
   },
 
   /* ---------------- 快照 / 恢复 ---------------- */
+
+  // Older builds briefly autosaved an ordinary preparation between the last
+  // kill and victory. Only recover a verified, same-wave v7 ledger. In
+  // particular, never roll resources from a later wave back onto this one.
+  _interruptedFinal(d) {
+    const run = d.run || {}, ledger = run.waveEcon;
+    if (d.v !== 7 || d.migratedFrom || run.state !== 'build' || run.resumeWave ||
+        run.mode !== 'limited' || G.admin || G.diffKey === 'admin' ||
+        (run.trialId && (!G.trialId || G.winWave)) || typeof finalWave !== 'function') return false;
+    const limit = finalWave();
+    // Only the standard campaign and its half-length prize existed in v7.
+    if (typeof FINAL_WAVE !== 'number' || (limit !== FINAL_WAVE && limit * 2 !== FINAL_WAVE)) return false;
+    return limit > 0 && run.wave === limit &&
+      d.meta?.wave === limit && d.meta.mode === 'limited' && !d.meta.resumeWave &&
+      d.progress?.stats?.bossKills > 0 && !!ledger && Array.isArray(ledger.runes) &&
+      (ledger.wave === undefined || ledger.wave === limit) &&
+      [ledger.startGold,ledger.spentGold,ledger.startSouls,ledger.spentSouls].every(Number.isFinite);
+  },
 
   /** 采集当前全局状态（这是将来联机状态同步的雏形） */
   capture() {
@@ -285,13 +330,32 @@ const SaveSystem = {
     };
   },
 
+  // 完成度按不同的深层进出记录计算。保留最近 60 条，另带上更早的
+  // 里程碑（每层最多计两条），否则无限模式继续时会丢掉已探索的 15%。
+  _diarySnapshot(entries) {
+    const recent = entries.slice(-60);
+    if (recent.length === entries.length || typeof DeepDream === 'undefined') return recent;
+    const limit = DeepDream.DEEP_LEVELS.length * 2;
+    const seen = new Set(recent.filter(e => e?.type === 'deep').map(e => e.content));
+    const earlier = [];
+    for (let i = 0; i < entries.length - recent.length && seen.size < limit; i++) {
+      const entry = entries[i];
+      if (entry?.type !== 'deep' || seen.has(entry.content)) continue;
+      seen.add(entry.content);
+      earlier.push(entry);
+    }
+    return earlier.concat(recent);
+  },
+
   /** 梦境系统的进度（碎片 / 日记 / NPC / 旋律 / 理解路线 / 深层梦境） */
   captureDream() {
     const o = {};
     try {
       if (typeof DreamFragments !== 'undefined' && DreamFragments._collected) o.fragments = Array.from(DreamFragments._collected);
-      if (typeof DreamDiary !== 'undefined' && DreamDiary._entries) o.diary = DreamDiary._entries.slice(-60);
-      if (typeof NPCGuardians !== 'undefined' && NPCGuardians._recruited) o.npcs = NPCGuardians._recruited.map(n => ({ id: n.def.id, roomId: n.roomId }));
+      if (typeof DreamDiary !== 'undefined' && DreamDiary._entries) o.diary = this._diarySnapshot(DreamDiary._entries);
+      if (typeof NPCGuardians !== 'undefined' && NPCGuardians._recruited) o.npcs = NPCGuardians._recruited.map(n => ({
+        id: n.def.id, roomId: n.roomId, active: n.active !== false, cooldown: this._num(n.cooldown, 0, 0, 1),
+      }));
       if (typeof DreamSound !== 'undefined' && DreamSound._triggeredMelodies) o.melodies = DreamSound._triggeredMelodies.slice();
       if (typeof MercyPath !== 'undefined' && MercyPath._completed) o.mercy = Array.from(MercyPath._completed);
       if (typeof DeepDream !== 'undefined' && DeepDream._active) o.deep = { level: DeepDream._active.id, waves: DeepDream._wavesInDeep | 0 };
@@ -310,14 +374,17 @@ const SaveSystem = {
         DreamDiary._entries = dm.diary.slice();
       }
       if (Array.isArray(dm.npcs) && typeof NPCGuardians !== 'undefined') {
-        dm.npcs.forEach(n => {
-          // captureDream() 存的是 NPC_DATA 的能力 id（abilityId），不是 NPC_DIALOG 的 npc_N。
-          // 之前只按 x.id 查找，永远匹配不到 —— 表现就是「读档后驻守的梦境居民全部消失」。
-          const def = (typeof NPC_DIALOG !== 'undefined') ? NPC_DIALOG.find(x => x.id === n.id || x.abilityId === n.id) : null;
-          if (def && !NPCGuardians._recruited.some(r => r.def.abilityId === def.abilityId)) {
-            NPCGuardians._recruited.push({ def, roomId: n.roomId });
-          }
-        });
+        for (const n of dm.npcs.slice(0, 64)) {
+          if (!n || !/^lane_[012]$/.test(n.roomId) || typeof n.id !== 'string') continue;
+          // NPC_DIALOG is a persona, not the combat definition. Also accept
+          // legacy persona IDs that were re-saved by the older restore path.
+          const alias = typeof NPC_DIALOG !== 'undefined' ? NPC_DIALOG.find(x => x.id === n.id)?.abilityId : null;
+          const def = NPCGuardians.NPC_DATA.find(x => x.id === n.id || x.id === alias);
+          if (!def || NPCGuardians._recruited.some(r => r.def.id === def.id && r.roomId === n.roomId)) continue;
+          // No recruit event: reloading is not a new recruit or diary entry.
+          NPCGuardians._recruited.push({ id: def.id + '_' + n.roomId, def, roomId: n.roomId,
+            active: n.active !== false, cooldown: this._num(n.cooldown, 0, 0, 1) });
+        }
       }
       if (Array.isArray(dm.melodies) && typeof DreamSound !== 'undefined') {
         DreamSound._triggeredMelodies = dm.melodies.slice();
@@ -330,7 +397,12 @@ const SaveSystem = {
       }
       if (dm.deep && typeof DeepDream !== 'undefined') {
         const lv = DeepDream.DEEP_LEVELS && DeepDream.DEEP_LEVELS.find(x => x.id === dm.deep.level);
-        if (lv) { if (!DeepDream._active) DeepDream.enterDeepDream(lv.id); DeepDream._wavesInDeep = dm.deep.waves | 0; }
+        if (lv) {
+          // 继续原有深层，不触发首次进入的转场、震屏和日记事件。
+          DeepDream._active = lv;
+          DeepDream._wavesInDeep = Math.floor(this._num(dm.deep.waves, 0, 0, lv.duration - 1));
+          if (typeof DreamSound !== 'undefined') DreamSound.setAmbient(DeepDream.DEEP_LEVELS.indexOf(lv) + 1);
+        }
       }
     } catch (e) { console.warn('[Save] restoreDream:', e); }
   },
@@ -345,10 +417,7 @@ const SaveSystem = {
     if (!v.ok) console.warn('[Save] 存档有 ' + v.issues.length + ' 处异常，已尽量恢复：', v.issues);
     try {
       const run = d.run || {};
-      const resumeWave = run.state === 'wave' || !!run.resumeWave;
       G.wave = Math.max(0, Math.min(9999, run.wave | 0));
-      G.state = resumeWave ? 'build' : (run.state || 'build');   // 读档中的战斗波先进入备战，再重开同一波
-      G.resumeWave = resumeWave;
       G.gold = this._num(run.gold, 0, 0); G.power = this._num(run.power, 0, 0); G.souls = this._num(run.souls, 0, 0);
       G.grow = this._num(run.grow, 0, 0, 25);
       G.growTimer = this._num(run.growTimer, 0, 0);
@@ -366,10 +435,14 @@ const SaveSystem = {
       G.admin = !!run.admin;
       G.winWave = run.winWave | 0;
       G.trialId = (typeof POSTGAME_TRIALS !== 'undefined' && POSTGAME_TRIALS.some(t => t.id === run.trialId)) ? run.trialId : null;
-      if (run.state === 'wave') {
+      G.recoveredFinal = this._interruptedFinal(d);
+      const resumeWave = run.state === 'wave' || !!run.resumeWave || G.recoveredFinal;
+      G.state = resumeWave ? 'build' : (run.state || 'build');   // 战斗波先布阵，再重开同一波
+      G.resumeWave = resumeWave;
+      if (run.state === 'wave' || G.recoveredFinal) {
         G.prepTimer = isFinite(run.prepTotal) && run.prepTotal > 0
           ? +run.prepTotal
-          : Math.max(12, 24 - G.wave * 0.16) * diffCfg().prepMul * ((run.prize && run.prize.prep) || 1);
+          : preparationSeconds(Math.max(12, 24 - G.wave * 0.16), run.prize);
         G.prepTotal = G.prepTimer;
       } else {
         G.prepTimer = isFinite(run.prepTimer) ? +run.prepTimer : G.prepTimer;
@@ -406,12 +479,16 @@ const SaveSystem = {
       if (run.affection && typeof run.affection === 'object') G.affection = this._cleanNums(Object.assign({}, run.affection));
       if (run.melodyBuff && typeof run.melodyBuff === 'object') G.melodyBuff = this._cleanNums(run.melodyBuff);
       if (run.buff) { Object.assign(G.buff, run.buff); this._cleanNums(G.buff); }
-      if (!Array.isArray(G.fate.notes)) G.fate.notes = [];   // notes 被脏数据顶掉后 applyStoryEffect.push 会抛错
+      if (!Array.isArray(G.fate.notes)) G.fate.notes = [];   // 旧档的命运记录和路线标记都使用数组
 
       const prog = d.progress || {};
       if (prog.tech) Object.keys(prog.tech).forEach(k => { if (G.tech[k] !== undefined) G.tech[k] = Math.max(0, prog.tech[k] | 0); });
       if (prog.ach && typeof prog.ach === 'object') G.ach = Object.assign({}, prog.ach);
       if (prog.stats && typeof prog.stats === 'object') Object.assign(G.stats, prog.stats);
+      if (G.mode === 'unlimited') {
+        G.rebuilds = Math.floor(this._num(G.stats.rebuilds, 0, 0, Number.MAX_SAFE_INTEGER));
+        G.cleared = Math.floor(this._num(G.stats.cleared, 0, 0, Number.MAX_SAFE_INTEGER));
+      }
       if (!Array.isArray(G.stats.laneLeaks)) G.stats.laneLeaks = [0, 0, 0];
       if (!Array.isArray(G.stats.laneDamage)) G.stats.laneDamage = [0, 0, 0];
       if (!G.stats.towerDamage || typeof G.stats.towerDamage !== 'object') G.stats.towerDamage = {};
@@ -445,13 +522,16 @@ const SaveSystem = {
       }
       if (Array.isArray(d.doors)) {
         d.doors.forEach((v2, i) => {
-          const o = G.doors[i]; if (!o) return;
+          // 已存本地的坏条目只跳过该路，避免在这里中断其他门、建筑和梦境的恢复。
+          const o = G.doors[i];
+          if (!o || !v2 || typeof v2 !== 'object' || Array.isArray(v2)) return;
           o.lv = Math.max(1, Math.min(50, v2.lv | 0 || 1));
           o.maxHp = doorMaxHp(o.lv);
           o.hp = this._restoreHp(v2.hp, o.maxHp);
           o.shieldMax = +v2.shieldMax || 0;
           o.shield = clamp(+v2.shield || 0, 0, o.shieldMax || o.maxHp);
-          o.broken = !!v2.broken && o.hp <= 0;
+          // 破门须修复到超过 25% 才能重新拦敌，与 updateEconomy 的阈值相同。
+          o.broken = !!v2.broken && o.hp <= o.maxHp * 0.25;
         });
       }
       if (Array.isArray(d.buildings)) {
@@ -546,11 +626,11 @@ const SaveSystem = {
     } catch (e) { console.warn('[Save] export:', e); return false; }
   },
 
-  /** 从 File 对象导入到指定槽 */
+  /** 指定数字槽时保持原语义；传 null 则只允许导入到空的手动槽。 */
   importFile(file, slot, cb) {
     if (!file) return;
     const fr = new FileReader();
-    fr.onload = () => {
+    fr.onload = async () => {
       let payload = null;
       try { payload = JSON.parse(fr.result); } catch (e) { cb({ ok: false, reason: 'json' }); return; }
       // 兼容两种形态：带外壳的导出文件，或直接是存档对象
@@ -558,8 +638,21 @@ const SaveSystem = {
       if (!d) { cb({ ok: false, reason: 'format' }); return; }
       const v = this.validate(d);
       if (!v.ok) { cb({ ok: false, reason: 'invalid', issues: v.issues }); return; }
-      const r = this.write(slot, d, this._safeName(d.name, '导入的存档'));
-      cb(Object.assign({ ok: r.ok, reason: r.reason, meta: this._metaOf(d) }, r));
+      // A file read is asynchronous. Resolve the actual destination only now,
+      // not from stale menu metadata or the slot seen before opening the picker.
+      const commit = () => {
+        const dest = slot === null ? this.importSlot() : { ok: true, slot };
+        if (!dest.ok) return dest;
+        const r = this.write(dest.slot, d, this._safeName(d.name, '导入的存档'));
+        return Object.assign({ slot: dest.slot, meta: this._metaOf(d) }, r);
+      };
+      let result;
+      try {
+        // Serialize cooperating imports across tabs when Web Locks is available.
+        result = slot === null && typeof navigator !== 'undefined' && navigator.locks
+          ? await navigator.locks.request('tangping_save_import', commit) : commit();
+      } catch (e) { result = { ok: false, reason: 'storage-blocked' }; }
+      cb(result);
     };
     fr.onerror = () => cb({ ok: false, reason: 'read' });
     fr.readAsText(file);

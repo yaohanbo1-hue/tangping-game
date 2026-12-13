@@ -2,12 +2,20 @@
 // Native-size phone controls. Simulation, saves and world coordinates stay shared.
 const TouchControls = (() => {
   const panelIds=['techPanel','achPanel','helpPanel','lotPanel','runePanel','questPanel','savePanel'];
-  const portalIds=['overlay',...panelIds,'detail','storyDialog','npcPanel','diaryPanel','fragmentGallery','fragmentDetail','tutorialOverlay','itemDetail'];
+  const portalIds=['overlay',...panelIds,'svToast','detail','storyDialog','npcPanel','diaryPanel','fragmentGallery','fragmentDetail','tutorialOverlay','itemDetail'];
   const mounts=new Map();
+  // The portrait board keeps the same 40 buttons across runs and rotations.
+  // Cache display values only; taps and purchases still read the current grid.
+  const roomCells=[];
   let initialized=false,active=false,enabled=true,playing=false,tab='',scheduled=false,fitPending=false;
   const node=id=>document.getElementById(id);
   const icon=key=>typeof UiArt!=='undefined'?UiArt.icon(key):'';
   function text(id,value){const el=node(id);if(el&&el.textContent!==String(value))el.textContent=String(value);}
+  function syncField(el,key,value){if(el[key]!==value)el[key]=value;}
+  function syncPressed(el,value){
+    const state=String(value);
+    if(el.getAttribute('aria-pressed')!==state)el.setAttribute('aria-pressed',state);
+  }
   function gameVisible(){return !!G&&!G.over&&node('overlay').style.display==='none';}
   function eligible(){const v=viewportSize();return Mobile.isTouch&&Math.min(v.w,v.h)<=600&&!Mobile.rotated;}
   function requestFit(){if(fitPending)return;fitPending=true;requestAnimationFrame(()=>{fitPending=false;refitAll();});}
@@ -34,21 +42,27 @@ const TouchControls = (() => {
   function updateRoomMap(){
     if(!playing || !isPortrait())return;
     const map=node('phoneRoomMap'),building=selectedBuildKey&&BUILD_DEFS[selectedBuildKey];
-    map.dataset.building=String(!!building);
-    for(const cell of map.querySelectorAll('[data-room-cell]')){
-      const c=Number(cell.dataset.col),r=Number(cell.dataset.row),occupant=G.grid[r*COLS+c],bed=inBed(c,r);
+    if(map.dataset.building!==String(!!building))map.dataset.building=String(!!building);
+    for(const view of roomCells){
+      const {cell,c,r,bed}=view,occupant=G.grid[r*COLS+c];
       const b=occupant&&occupant!=='bed'?occupant:null;
       const label=bed?'床铺 Lv.'+G.bed.lv:b?b.def.name+' Lv.'+b.level:building?'建造'+building.name:'空地';
       const critical=bed?G.bed.hp/G.bed.maxHp<.3:b&&b.hp/b.maxHp<.3;
       const signature=bed?'bed:'+G.bed.lv:b?b.type+':'+b.level+':'+(b.branch||''):'empty';
-      if(cell.dataset.signature!==signature){
-        cell.dataset.signature=signature;
+      const pressed=b?selected===b:bed?!!selected?.isBed:false;
+      if(view.signature===signature && view.label===label && view.critical===critical && view.pressed===pressed)continue;
+      if(view.signature!==signature){
+        view.signature=cell.dataset.signature=signature;
         cell.innerHTML=bed?icon('bed')+'<small>Lv.'+G.bed.lv+'</small>':b?UiArt.building(b.type,b.branch)+'<small>Lv.'+b.level+'</small>':'<span class="room-cell-plus" aria-hidden="true">＋</span><small>'+(r+1)+'·'+(c+1)+'</small>';
+        cell.dataset.occupied=bed?'bed':b?'building':'empty';
       }
-      cell.dataset.occupied=bed?'bed':b?'building':'empty';cell.dataset.critical=String(!!critical);
-      cell.setAttribute('aria-label','第'+(r+1)+'行第'+(c+1)+'列，'+label+(critical?'，生命危急':''));
-      cell.setAttribute('aria-pressed',String(b?selected===b:bed?!!selected?.isBed:false));
-      cell.disabled=!bed&&!b&&!building;
+      if(view.label!==label || view.critical!==critical){
+        view.label=label;view.critical=critical;
+        cell.dataset.critical=String(!!critical);
+        cell.setAttribute('aria-label','第'+(r+1)+'行第'+(c+1)+'列，'+label+(critical?'，生命危急':''));
+        cell.disabled=!bed&&!b&&!building;
+      }
+      if(view.pressed!==pressed){view.pressed=pressed;cell.setAttribute('aria-pressed',String(pressed));}
     }
     text('phoneRoomHint',map.scrollWidth>map.clientWidth+1?'向左滑动查看右侧 · 点大格建造／升级':'左侧临门 · 右侧床铺 · 点大格建造／升级');
   }
@@ -65,7 +79,7 @@ const TouchControls = (() => {
     const body=node('phoneSheetBody');
     if(next==='build'){
       text('phoneSheetTitle','选择防御建筑');
-      body.innerHTML='<div class="phone-build-grid">'+BUILD_KEYS.map(k=>{const d=BUILD_DEFS[k];return '<button type="button" class="phone-build" data-build="'+k+'" aria-pressed="'+(selectedBuildKey===k)+'">'+UiArt.building(k)+'<b>'+d.name+'</b><span>'+fmt(d.cost.gold)+' 金币</span></button>';}).join('')+'</div>';
+      body.innerHTML='<div class="phone-build-grid">'+BUILD_KEYS.map(k=>{const d=BUILD_DEFS[k];return '<button type="button" class="phone-build" data-build="'+k+'" aria-pressed="'+(selectedBuildKey===k)+'">'+UiArt.building(k)+'<b>'+d.name+'</b><span>'+runPrice(fmt(d.cost.gold)+' 金币')+'</span></button>';}).join('')+'</div>';
       body.querySelectorAll('[data-build]').forEach(el=>el.onclick=()=>{selectBuild(el.dataset.build);closeSheet();update();});
     }else if(next==='skills'){
       text('phoneSheetTitle','守夜技能');
@@ -76,7 +90,7 @@ const TouchControls = (() => {
       const panels=[['techPanel','research','灵魂科技'],['runePanel','gem','符文背包'],['savePanel','save','存档管理'],['questPanel','archive','梦境委托'],['helpPanel','book','图鉴与设置'],['achPanel','trophy','成就'],['lotPanel','chest','梦境摇奖']];
       body.innerHTML='<div class="phone-management">'+panels.map(([id,key,label])=>'<button type="button" data-panel="'+id+'">'+icon(key)+label+'</button>').join('')+
         '<button type="button" data-native="watch">'+icon('book')+'守夜手记 · 宿舍角落</button><button type="button" data-native="bed">'+icon('bed')+'升级床铺</button>'+[0,1,2].map(i=>'<button type="button" data-door="'+i+'">'+icon('door')+'第'+(i+1)+'路铁门</button>').join('')+
-        '<button type="button" data-native="skip">'+icon('arrow')+'提前召唤下一波</button>'+[['btnUpAll','arrow','全体升级'],['btnUpTower','target','炮塔升级'],['btnMaxAll','arrow','全体升满'],['btnStoryPlayback','book','剧情开关'],['btnSound','volume','音效开关']].map(([id,key,label])=>'<button type="button" data-forward="'+id+'">'+icon(key)+label+'</button>').join('')+
+        '<button type="button" data-native="skip">'+icon('arrow')+'<span id="phoneSkipText"></span></button>'+[['btnUpAll','arrow','全体升级'],['btnUpTower','target','炮塔升级'],['btnMaxAll','arrow','全体升满'],['btnStoryPlayback','book','剧情开关'],['btnSound','volume','音效开关']].map(([id,key,label])=>'<button type="button" data-forward="'+id+'">'+icon(key)+label+'</button>').join('')+
         '<button type="button" data-native="speed">'+icon('clock')+'速度 '+timeScale+'×</button><button type="button" data-native="full">'+icon('fullscreen')+'全屏 / 横屏</button><button type="button" data-native="rotate">'+icon('rotate')+'旋转画面</button><button type="button" data-native="classic">'+icon('phone')+'使用经典界面</button></div>';
       body.querySelectorAll('[data-panel]').forEach(el=>el.onclick=()=>openPanel(el.dataset.panel));
       body.querySelectorAll('[data-door]').forEach(el=>el.onclick=()=>{selectedBuildKey=null;selected={isDoor:true,door:G.doors[Number(el.dataset.door)]};closeSheet();updateDetail(true);update();});
@@ -106,26 +120,50 @@ const TouchControls = (() => {
     const story=node('storyDialog').style.display!=='none';
     const menu=!playing&&node('overlay').style.display!=='none'&&!!node('startPanel')&&node('startPanel').style.display!=='none'&&!modal&&!story;
     document.body.classList.toggle('phone-menu',menu);
-    if(menu){text('phoneMenuSummary',node('setupSummary')?.textContent||'选择难度、规则与玩法，开始本次守夜');node('phoneMenuStart').disabled=!!node('btnStart')?.disabled;node('phoneMenuContinue').hidden=!node('btnContinue')||node('btnContinue').style.display==='none';}
-    node('phoneShade').hidden=!playing||(!modal&&!story);
+    if(menu){
+      text('phoneMenuSummary',node('setupSummary')?.textContent||'选择难度、规则与玩法，开始本次守夜');
+      syncField(node('phoneMenuStart'),'disabled',!!node('btnStart')?.disabled);
+      syncField(node('phoneMenuContinue'),'hidden',!node('btnContinue')||node('btnContinue').style.display==='none');
+    }
+    syncField(node('phoneShade'),'hidden',!playing||(!modal&&!story));
     document.body.classList.toggle('phone-story',story);
-    node('phoneSheetShade').hidden=!playing||!tab;
+    syncField(node('phoneSheetShade'),'hidden',!playing||!tab);
     if(!G)return;
     text('phoneWave','第 '+G.wave+' 波');text('phoneGold',G.admin?'∞':fmt(G.gold));text('phonePower',G.admin?'∞':fmt(G.power));text('phoneSouls',G.admin?'∞':fmt(G.souls));
-    const boss=G.enemies.find(e=>e.boss&&!e.dead),d=selectedBuildKey&&BUILD_DEFS[selectedBuildKey];
+    const {boss,cue}=priorityBossThreat(),d=selectedBuildKey&&BUILD_DEFS[selectedBuildKey];
+    const replay=G.resumeWave&&G.state==='build';
     const broken=G.doors.filter(door=>door.broken).length;
     const defense='床 '+Math.ceil(G.bed.hp)+' · 铁门 '+(3-broken)+'/3';
-    const cue=boss && enemyCastCue(boss),threat=boss?(BOSS_DEFS[boss.bossKey]?.name||boss.def.name)+' · '+(bossPhases(boss)[boss.phase]?.name||'')+' · 生命 '+Math.max(0,Math.ceil(boss.hp/boss.maxHp*100))+'%':G.state==='build'?'备战 '+Math.ceil(G.prepTimer)+' 秒 · 下一波 '+(G.wave+1):'作战中 · 敌人 '+G.enemies.filter(e=>!e.dead).length;
-    text('phoneThreat',cue?cue.label+' '+cue.left.toFixed(1)+'秒 · 冻结可打断 · '+defense:(d?'已选 '+d.name+' · 点空格放置 · ':'')+defense+' · '+threat);
-    node('phoneThreat').dataset.danger=String(!!cue||broken>0||G.bed.hp/G.bed.maxHp<.3);
-    text('phonePauseText',paused?'继续':'暂停');node('phonePause').setAttribute('aria-pressed',String(paused));
+    const threat=boss?(BOSS_DEFS[boss.bossKey]?.name||boss.def.name)+' · '+(bossPhases(boss)[boss.phase]?.name||'')+' · 生命 '+Math.max(0,Math.ceil(boss.hp/boss.maxHp*100))+'%':G.state==='build'?'备战 '+Math.ceil(G.prepTimer)+' 秒 · 下一波 '+(G.wave+1):'作战中 · 敌人 '+G.enemies.filter(e=>!e.dead).length;
+    if(cue){
+      const sealed=G.trialId&&POSTGAME_TRIALS.find(t=>t.id===G.trialId)?.noSkills;
+      const counter=sealed?'技能封印':G.skills.freeze>0?'冻结冷却中':'冻结可打断';
+      text('phoneThreat',cue.label+' '+cue.left.toFixed(1)+'秒 · '+counter+' · '+defense);
+    }else if(replay){
+      const nextBoss=bossCountForWave(G.wave)?' · '+BOSS_DEFS[bossKeyForWave(G.wave)].name:'';
+      text('phoneThreat','重开第 '+G.wave+' 波'+nextBoss+' · 布阵 '+Math.ceil(G.prepTimer)+'秒 · 暂停产出 · '+defense);
+    }else text('phoneThreat',(d?'已选 '+d.name+' · 点空格放置 · ':'')+defense+' · '+threat);
+    syncField(node('phoneThreat').dataset,'danger',String(!!cue||broken>0||G.bed.hp/G.bed.maxHp<.3));
+    text('phonePauseText',paused?'继续':'暂停');syncPressed(node('phonePause'),paused);
     text('phoneSelection',d?'已选 '+d.name:boss?threat:'守住三路铁门与床铺');text('phoneGuideText',d?'点下方大格或上方战场放置，可连续建造。':boss?BossEncounters.defs[boss.bossKey]?.hint||'观察攻击预警，保留控制与抢修。':'下方是房间布防板。先选建筑，再点空地；点已有建筑可升级。');
     updateRoomMap();
-    const feedback=G.tipTimer>0?G.tipText:'';text('phoneFeedback',feedback);node('phoneFeedback').hidden=!feedback;
-    node('phoneCancel').disabled=!selectedBuildKey&&!selected;
-    const skip=node('phoneSheetBody').querySelector('[data-native="skip"]');if(skip)skip.disabled=G.state!=='build';
-    if(tab==='build')document.querySelectorAll('#phoneSheet [data-build]').forEach(el=>{const k=el.dataset.build;el.disabled=!G.admin&&G.gold<BUILD_DEFS[k].cost.gold;el.setAttribute('aria-pressed',String(selectedBuildKey===k));});
-    if(tab==='skills')document.querySelectorAll('#phoneSheet [data-skill]').forEach(el=>{const k=el.dataset.skill,remaining=G.skills[k]||0,sealed=!!(G.trialId&&POSTGAME_TRIALS.find(t=>t.id===G.trialId)?.noSkills);el.disabled=sealed||remaining>0||G.over;el.querySelector('em').textContent=sealed?'试炼已封印':remaining>0?'冷却 '+Math.ceil(remaining)+' 秒':'可使用';});
+    const feedback=G.tipTimer>0?G.tipText:'';text('phoneFeedback',feedback);syncField(node('phoneFeedback'),'hidden',!feedback);
+    syncField(node('phoneCancel'),'disabled',!selectedBuildKey&&!selected);
+    const skip=node('phoneSheetBody').querySelector('[data-native="skip"]');
+    if(skip){syncField(skip,'disabled',G.state!=='build');text('phoneSkipText',replay?'重开本波（无额外金币）':'提前召唤下一波');}
+    if(tab==='build')document.querySelectorAll('#phoneSheet [data-build]').forEach(el=>{
+      const k=el.dataset.build;
+      syncField(el,'disabled',!G.admin&&G.gold<BUILD_DEFS[k].cost.gold);
+      syncPressed(el,selectedBuildKey===k);
+    });
+    if(tab==='skills'){
+      const sealed=!!(G.trialId&&POSTGAME_TRIALS.find(t=>t.id===G.trialId)?.noSkills);
+      document.querySelectorAll('#phoneSheet [data-skill]').forEach(el=>{
+        const remaining=G.skills[el.dataset.skill]||0;
+        syncField(el,'disabled',sealed||remaining>0||G.over);
+        syncField(el.querySelector('em'),'textContent',sealed?'试炼已封印':remaining>0?'冷却 '+Math.ceil(remaining)+' 秒':'可使用');
+      });
+    }
   }
   function schedule(){if(scheduled)return;scheduled=true;requestAnimationFrame(()=>{scheduled=false;update();});}
   function init(){
@@ -140,6 +178,10 @@ const TouchControls = (() => {
     node('phoneMenuStart').onclick=()=>node('btnStart')?.click();node('phoneMenuContinue').onclick=()=>node('btnContinue')?.click();
     node('phoneEnable').onclick=()=>setEnabled(true);node('phoneSheetClose').onclick=()=>closeSheet();node('phoneShade').onclick=closePanels;
     node('phoneSheetShade').onclick=()=>closeSheet();
+    for(const cell of node('phoneRoomMap').querySelectorAll('[data-room-cell]')){
+      const c=Number(cell.dataset.col),r=Number(cell.dataset.row);
+      roomCells.push({cell,c,r,bed:inBed(c,r)});
+    }
     node('phoneRoomMap').addEventListener('click',event=>{
       const cell=event.target.closest('[data-room-cell]');
       if(!cell||cell.disabled||!playing||tab||node('storyDialog').style.display!=='none')return;

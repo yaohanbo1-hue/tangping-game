@@ -1,0 +1,24 @@
+const assert=require('node:assert/strict');const {createGame}=require('./runtime');const game=createGame(160);
+const result=JSON.parse(game.run(`(()=>{
+ newGame();G.trialId='thin_doors';
+ const caps=()=>[G.doors[0].maxHp,G.bed.maxHp];
+ const rounded=nums=>nums.map(x=>Math.round(x*100)/100);
+ G.doors[0].maxHp=doorMaxHp(1);G.bed.maxHp=bedMaxHp(1);
+ G.doors[0].hp=G.doors[0].maxHp-21;G.bed.hp=G.bed.maxHp-35;
+ const initial=rounded(caps());
+ const d=SaveSystem.capture();newGame(d);
+ const onLoad=rounded([...caps(),G.doors[0].hp,G.bed.hp]);
+ G.souls=1000;buyTech("economy"); if(G.tech.economy!==1) throw Error("fixture could not purchase economy");
+ const afterTech=rounded(caps());
+ setDoorLevel(G.doors[0],2);setBedLevel(2);const upgraded=rounded(caps());
+ const again=SaveSystem.capture();newGame(again);const upgradedReload=rounded(caps());
+ newGame();const unmodified=rounded([doorMaxHp(2),bedMaxHp(2)]);
+ return JSON.stringify({initial,onLoad,afterTech,upgraded,upgradedReload,unmodified});
+})()`));
+assert.deepEqual(result.initial,[294,357]);
+assert.deepEqual(result.onLoad,[294,357,273,322]);
+assert.deepEqual(result.afterTech,result.initial);
+assert.deepEqual(result.upgraded,[434,437.75]);
+assert.deepEqual(result.upgradedReload,result.upgraded);
+assert.deepEqual(result.unmodified,[620,515]);
+console.log('Trial defense retains max and current health through save/load, technology and level changes; normal rules unchanged.');

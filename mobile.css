@@ -53,6 +53,8 @@ body.phone-ui #dContribution .dst,body.phone-ui #dContribution .dps-note{white-s
 body.phone-ui #dContribution .dup2{display:block;white-space:normal}
 body.phone-ui .phone-portal.panel,body.phone-ui #npcPanel.phone-portal,body.phone-ui #diaryPanel.phone-portal,body.phone-ui #fragmentGallery.phone-portal,body.phone-ui #fragmentDetail.phone-portal,body.phone-ui #itemDetail.phone-portal{position:fixed;top:50%;left:50%;right:auto;bottom:auto;transform:translate(-50%,-50%)!important;width:calc(100% - 20px - var(--sal,0px) - var(--sar,0px));max-width:720px;max-height:calc(100vh - 20px - var(--sat,0px) - var(--sab,0px));max-height:calc(100dvh - 20px - var(--sat,0px) - var(--sab,0px));padding:16px;overflow-y:auto;overscroll-behavior:contain;z-index:122;background:#1d343c;border:1px solid #8d987a;border-radius:8px}
 body.phone-ui :is(#runePanel,#questPanel,#savePanel).phone-portal{position:fixed;top:50%;left:50%;right:auto;bottom:auto;transform:translate(-50%,-50%)!important;width:calc(100% - 20px - var(--sal,0px) - var(--sar,0px));max-width:720px;max-height:calc(100vh - 20px - var(--sat,0px) - var(--sab,0px));max-height:calc(100dvh - 20px - var(--sat,0px) - var(--sab,0px));padding:16px;overflow-y:auto;z-index:122}
+/* Save confirmations must not stay behind the native-size phone panel. */
+body.phone-ui #svToast{position:fixed;top:calc(12px + var(--sat,0px));bottom:auto;z-index:170;width:max-content;max-width:calc(100vw - 32px - var(--sal,0px) - var(--sar,0px));pointer-events:none}
 body.phone-ui #detail.phone-portal{position:fixed;left:50%;top:50%;bottom:auto;transform:translate(-50%,-50%)!important;width:calc(100% - 20px);max-width:420px;max-height:calc(100vh - 20px - var(--sat,0px) - var(--sab,0px));max-height:calc(100dvh - 20px - var(--sat,0px) - var(--sab,0px));padding:15px;z-index:115;background:#1b333b;border:1px solid #91a080;border-radius:8px;overflow-y:auto}
 .phone-ui #detail .dst,.phone-ui #detail .dup,.phone-ui #detail .dnote{font-size:12px;line-height:1.75}.phone-ui #detail .dps-note{font-size:11px}.phone-ui #detail .dact{bottom:-15px;padding:8px 0;background:#1b333b}.phone-ui #detail .dhead{padding-right:38px;min-height:40px}.phone-ui #detail .dhead>b{font-size:15px}.phone-ui .detail-dismiss{float:right;position:sticky;top:0;z-index:3;width:44px;height:44px;border:1px solid #839778;background:#29463f;color:#e4d4aa;border-radius:5px;font-size:23px}
 .phone-ui .phone-portal .tech{padding:12px 7px}.phone-ui .phone-portal .tech .tn{font-size:14px}.phone-ui .phone-portal .tech .td{font-size:12px;line-height:1.7}.phone-ui .phone-portal .tbtn{min-width:68px;font-size:13px}.phone-ui .phone-portal .svname{font-size:15px}.phone-ui .phone-portal .svmeta,.phone-ui .phone-portal .svnote{font-size:12px;line-height:1.8}.phone-ui .phone-portal .svrow{padding:12px 9px}.phone-ui .phone-portal .svfoot{gap:8px;flex-wrap:wrap}.phone-ui .phone-portal .svbtn{font-size:12px}
@@ -101,4 +103,291 @@ body.phone-classic-playing #phoneEnable,#btnPhoneControls[hidden]{display:none!i
 body.phone-ui.large-text #phoneHud>div{font-size:15px}body.phone-ui.large-text #phoneThreat{font-size:13px}body.phone-ui.large-text #phoneDock button{font-size:14px}body.phone-ui.large-text .phone-build-grid{grid-template-columns:repeat(3,minmax(0,1fr))}body.phone-ui.large-text .phone-build b{font-size:14px}body.phone-ui.large-text .phone-skill small,body.phone-ui.large-text .phone-management button{font-size:13px}body.phone-ui.large-text #detail .dps-note{font-size:13px}
 #phoneThreat[data-danger="true"]{color:#efb097}
 body.phone-ui #phoneShade:not([hidden]){z-index:150}body.phone-ui .phone-portal.slide{z-index:162}body.phone-ui #detail.phone-portal{z-index:161}body.phone-ui :is(#runePanel,#questPanel,#savePanel).phone-portal{z-index:166}
+/* The quest reader must sit above its inventory (166), below story (170). */
+body.phone-ui #itemDetail.phone-portal{z-index:168;max-width:520px}
+@media (max-height:360px){
+  body.phone-ui #itemDetail.phone-portal{padding:10px 14px}
+  body.phone-ui #itemDetail .id-head{margin-bottom:6px}
+  body.phone-ui #itemDetail .id-lore{margin:8px 0 10px;line-height:1.6}
+}
 body.phone-ui #runePhoneTarget:not([hidden]){display:block;font-size:13px;color:#d8c797;margin:10px 0}#runePhoneBuilding{display:block;width:100%;min-height:48px;font-size:16px;padding:8px;margin-top:5px;background:#263f40;color:#e1d8b6;border:1px solid #809376;border-radius:4px}.phone-rune-link{display:block;width:100%;min-height:44px;padding:8px;background:#304a40;color:#ddcea2;border:1px solid #7c8d6f;border-radius:4px;margin:8px 0;font-size:13px}
+
+/* Native phone portal. The etched window becomes a right-hand illustration.
+   Its mask lives behind the title, never over the touch controls. */
+body.phone-ui #overlay #startPanel{padding:9px;scroll-padding-block:14px calc(105px + var(--sab,0px))}
+body.phone-ui.phone-menu #overlay #startPanel{padding-bottom:calc(108px + var(--sab,0px))}
+body.phone-ui #startPanel .home-header{
+  display:flex;flex-direction:row;align-items:center;justify-content:space-between;
+  min-height:145px;padding:15px;gap:8px;
+  background:linear-gradient(118deg,#0b1925,#132d3e)}
+body.phone-ui #startPanel .night-plate{
+  left:auto;right:0;top:-47%;height:173%;width:auto;aspect-ratio:440/510;
+  mask-image:linear-gradient(90deg,transparent,#0008 20%,#000 48%)}
+body.phone-ui #startPanel .home-brand{
+  background:linear-gradient(90deg,#0b1b29 0,#0b1b29cc 64%,transparent);
+  padding:5px 20px 5px 0;align-self:center}
+body.phone-ui #startPanel .home-brand h1{
+  font-size:35px!important;letter-spacing:4px!important;gap:5px;margin:8px 0 5px!important}
+body.phone-ui #startPanel .home-brand .title-lantern{width:26px;height:33px}
+body.phone-ui #startPanel .home-title-sub{font-size:10px;padding:0;letter-spacing:1px}
+body.phone-ui #startPanel .home-title-sub span{margin:0 1px}
+body.phone-ui #startPanel .home-kicker{letter-spacing:1px;font-size:10px;gap:7px}
+body.phone-ui #startPanel .home-kicker span{font-size:9px}
+body.phone-ui #startPanel .home-layout{padding-top:8px;gap:8px}
+body.phone-ui #startPanel .home-side{gap:8px}
+body.phone-ui #startPanel .setup-panel{padding:11px}
+body.phone-ui #startPanel .home-currency{gap:5px;padding-bottom:5px;margin-bottom:6px}
+body.phone-ui #startPanel .home-currency .ms{flex-direction:row;align-items:center;gap:7px}
+body.phone-ui #startPanel .home-currency .mg{padding-right:1px;font-size:14px}
+body.phone-ui #startPanel .home-currency .mg b{font-size:15px}
+body.phone-ui #startPanel .home-section-title{margin-bottom:7px}
+body.phone-ui #startPanel .home-section-title>span{font-size:15px;letter-spacing:.6px}
+body.phone-ui #startPanel .home-section-title>small{font-size:10px}
+body.phone-ui #startPanel .diffs{margin-bottom:5px}
+body.phone-ui #startPanel .diff{min-height:92px;padding:7px 9px;gap:2px 5px}
+body.phone-ui #startPanel :is(.mode .mn,.diff .dn){font-size:14px}
+body.phone-ui #startPanel :is(.mode .md,.diff .dr,.diff .dc,.diff .dd){font-size:11px}
+body.phone-ui.large-text #startPanel :is(.mode .md,.diff .dr,.diff .dc,.diff .dd){font-size:13px}
+body.phone-ui.large-text #startPanel :is(.mode .mn,.diff .dn){font-size:15px}
+body.phone-ui #startPanel .home-label{margin:7px 0 4px}
+body.phone-ui #startPanel .mode{
+  display:flex;align-items:flex-start;justify-content:flex-start;gap:6px;
+  padding:8px 9px;min-height:48px;min-width:0;text-align:left}
+body.phone-ui #startPanel .mode .mi{display:none}
+body.phone-ui #startPanel .mode .mn{margin-right:11px}
+body.phone-ui #startPanel .mode .md{margin-top:1px}
+body.phone-ui #startPanel :is(#modeCards,#experienceCards){grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+body.phone-ui #startPanel #experienceCards .mode{flex-direction:column;align-items:stretch;gap:1px}
+body.phone-ui #startPanel .home-action b{font-size:13px}
+body.phone-ui #startPanel .home-action small{font-size:11px}
+body.phone-ui #startPanel .home-bottom summary{min-height:44px}
+body.phone-ui #startPanel .home-save-info{display:block}
+body.phone-ui.phone-menu #phoneMenuActions{background:linear-gradient(#183440,#0b202c);border-color:#66868c}
+body.phone-ui.phone-menu #phoneMenuSummary{color:#c6dbdf}
+body.phone-ui #phoneMenuContinue:not([hidden]){color:#c1f2e9;border-color:#7cb2b2;background:#23525b}
+@media(max-width:359px){
+  body.phone-ui #startPanel .home-header{min-height:123px;padding:13px}
+  body.phone-ui #startPanel .home-brand h1{font-size:30px!important}
+  body.phone-ui #startPanel .home-kicker span{display:none}
+  body.phone-ui #startPanel .home-title-sub{font-size:9px;letter-spacing:0}
+  body.phone-ui #startPanel .setup-panel{padding:9px}
+  body.phone-ui #startPanel .home-label small{font-size:9px}
+  body.phone-ui #startPanel .home-section-title>small{font-size:9px}
+  body.phone-ui #startPanel .diff{padding:7px;gap:3px 4px}
+  body.phone-ui #startPanel .mode{padding:8px}
+  body.phone-ui #startPanel .home-action{grid-template-columns:23px auto;padding:5px;justify-content:center;gap:0 4px}
+  body.phone-ui #startPanel .home-action>span{grid-row:1;width:23px;height:23px}
+  body.phone-ui #startPanel .home-action b{align-self:center}
+  body.phone-ui #startPanel .home-action small{grid-column:1/-1;text-align:center}
+  body.phone-ui #startPanel .home-bottom summary>small{font-size:9px}
+}
+@media(orientation:landscape) and (min-width:560px){
+  body.phone-ui #startPanel .home-header{min-height:105px;padding:12px 17px}
+  body.phone-ui #startPanel .night-plate{
+    top:-64%;height:205%;right:25%;
+    mask-image:linear-gradient(to right,transparent,#000 20%,#000 84%,transparent)}
+  body.phone-ui #startPanel .home-brand{padding:0}
+  body.phone-ui #startPanel .home-brand h1{font-size:30px!important;margin:3px 0!important}
+  body.phone-ui #startPanel #diffCards{grid-template-columns:repeat(4,minmax(0,1fr))}
+  body.phone-ui #startPanel .home-side{display:grid;grid-template-columns:1fr 1.5fr}
+  body.phone-ui #startPanel .home-bottom{grid-template-columns:1fr 1fr}
+}
+@media(prefers-reduced-motion:reduce){
+  body.phone-ui .phone-portal *,body.phone-ui .phone-portal *::before,body.phone-ui .phone-portal *::after{animation:none!important;transition:none!important}
+}
+
+/* The live summary is pinned beside the native start action. Avoid printing it
+   twice; leave the source in the DOM for TouchControls' selection updates. */
+body.phone-ui.phone-menu #startPanel .setup-summary{display:none}
+@media(orientation:portrait),(max-width:559px) {
+  body.phone-ui #startPanel .home-header{min-height:160px;align-items:flex-start;padding:11px 13px}
+  body.phone-ui #startPanel .home-brand{align-self:flex-start;padding:2px 0 4px}
+  body.phone-ui #startPanel .home-header-side{position:absolute;bottom:8px;left:12px;display:flex}
+  body.phone-ui #startPanel .home-music{
+    display:flex;flex:none;align-items:center;gap:7px;min-width:0;min-height:44px;padding:4px 9px}
+  body.phone-ui #startPanel .hm-copy small{display:none}
+  body.phone-ui #startPanel .hm-copy b{font-size:11px}
+  body.phone-ui #startPanel .hm-icon{width:22px;height:24px;font-size:16px}
+  body.phone-ui #startPanel .night-plate{height:158%;top:-39%}
+}
+@media(max-width:360px){
+  body.phone-ui #startPanel .night-plate{height:137%;top:-27%}
+  body.phone-ui #startPanel .home-kicker span{display:none}
+}
+
+/* Preserve the 44px+ phone board, sheet scroll and safe areas. Build,
+   occupied and selected states remain recognisable without colour alone. */
+body.phone-playing #phoneHud,body.phone-playing #phoneDock{
+  background:linear-gradient(180deg,#183442,#0b1d27);border-color:#4b6a75}
+#phoneHud>div{color:#f0e9d6}
+#phoneHud span{color:#ffcf7b}
+#phoneHud span:has(#phonePower){color:#97dcf1}
+#phoneHud span:has(#phoneSouls){color:#d1b6f0}
+#phoneThreat:not([data-danger="true"]){color:#c5dcd8}
+#phoneDock button:not(:disabled){
+  background:linear-gradient(155deg,#294757,#152f3b);
+  border-color:#547583;color:#f4e8ca}
+#phoneDock button .ui-glyph{color:#ebc687}
+#phoneDock #phoneBuild,#phoneDock button[aria-expanded="true"]{
+  background:linear-gradient(120deg,#d7a359,#ffdb8d);
+  border-color:#f6d491;color:#221a10}
+#phoneDock #phoneBuild .ui-glyph,#phoneDock button[aria-expanded="true"] .ui-glyph{color:#3a2b17}
+#phoneDock button:disabled .ui-glyph{color:inherit}
+#phoneDock button:not(:disabled):active{border-color:#fff0bc;box-shadow:inset 0 0 0 1px #f0cc8d}
+body.phone-ui #phoneSheet:not([hidden]){background:#0d202c;border-color:#56747c}
+#phoneSheet>header{background:#1c3944;border-color:#46636d}
+.phone-build{background:linear-gradient(145deg,#26454d,#142d37);color:#f2e3bf;border-color:#637f82}
+.phone-build span{color:#e9ca8e}
+.phone-build:disabled{opacity:1;background:#142631;color:#adbfca;border-color:#38515b}
+.phone-build:disabled .building-portrait{opacity:.7}
+.phone-build:disabled span{color:#c3b085}
+@media(orientation:portrait){
+  body.phone-playing #phoneGuide{
+    background:linear-gradient(140deg,#1b3846,#112733);
+    border:1px solid #54727e;border-left:3px solid #deb463}
+  #phoneGuide>b,.phone-room-heading{color:#ffe0a2}
+  #phoneGuide>p,#phoneRoomHint,.phone-room-heading span{color:#c1d7d9}
+  #phoneRoomMap button{background:#20404b;color:#d2e9ed;border-color:#608790}
+  #phoneRoomMap button:disabled{color:#8ba4aa;background:#102631;border-color:#3c5b68}
+  #phoneRoomMap[data-building="true"] button[data-occupied="empty"]{
+    border:1px solid #6dcfc2;color:#bff5ec;background:#1d464a}
+  #phoneRoomMap button[data-occupied="bed"]{background:#4a3e2d;border-color:#d5af70;color:#ffdd8f}
+  #phoneRoomMap button[aria-pressed="true"]{border-color:#ffde8d;color:#fff3d9;background:#5c482e}
+}
+
+/* Show warning priority in the existing status row; the text and countdown
+   are still supplied by TouchControls, at the full original line width. */
+body.phone-playing #phoneHud[data-night-phase]{border-bottom-color:var(--ink-band)}
+#phoneHud[data-night-phase] #phoneWave{color:var(--ink-band)}
+#phoneHud #phoneThreat[data-danger="true"]{
+  background:linear-gradient(90deg,#552d34,#36233255);color:#ffcab0;font-weight:650}
+body.phone-playing #phoneHud[data-bed-critical=true]{border-bottom-color:#ff9380}
+body.phone-playing:has(#bossBar[data-casting="true"]) #phoneHud #phoneThreat[data-danger="true"]{
+  background:linear-gradient(90deg,#ffce88,#f5b685);color:#291509;font-weight:800}
+body.phone-ui.large-text #phoneMenuSummary{font-size:12px}
+body.phone-ui.large-text #startPanel .home-action b{font-size:14px}
+body.phone-ui.large-text #startPanel .home-action small{font-size:12px}
+body.phone-ui.large-text #phoneRoomMap small{font-size:11px}
+body.phone-ui.large-text .phone-build span{font-size:13px}
+@media(orientation:portrait) and (max-width:370px){
+  body.phone-ui.large-text #phoneRoomHint{line-height:1.45}
+  body.phone-ui.large-text #startPanel .diff .dr{line-height:1.4}
+}
+/* Reuse the existing live region at device size, below rather than over the
+   touch board. Small phones can scroll it with the rest of the guide. */
+body.phone-playing #phoneGuide #wavePreview{
+  position:static;transform:none;width:auto;margin:11px 5px 0;padding:9px 5px 4px;
+  background:none;border:0;border-top:1px solid #52737a;border-radius:0;box-shadow:none;
+  text-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+#phoneGuide #wavePreview .forecast-head{font-size:14px;margin-bottom:5px}
+#phoneGuide #wavePreview .forecast-head small{font-size:11px}
+#phoneGuide #wavePreview :is(.forecast-enemy,.forecast-boss){font-size:12px;padding:2px 6px 2px 2px}
+#phoneGuide #wavePreview #forecastHint{font-size:12px;line-height:1.5;margin-top:5px}
+body.large-text #phoneGuide #wavePreview .forecast-head{font-size:16px}
+body.large-text #phoneGuide #wavePreview :is(.forecast-enemy,.forecast-boss,#forecastHint){font-size:14px}
+
+/* Keep the manual above the launch dock on the phone. Short landscape
+   screens use both columns rather than cropping the last step or button. */
+body.phone-ui #tutorialOverlay.phone-portal {
+  z-index:190; padding:calc(9px + var(--sat,0px)) calc(9px + var(--sar,0px))
+    calc(9px + var(--sab,0px)) calc(9px + var(--sal,0px));
+}
+body.phone-ui #tutorialOverlay .tutorial-card { padding:14px 16px 17px; }
+body.phone-ui #tutorialOverlay #tutorialTitle { margin:10px 0 6px; font-size:22px; }
+body.phone-ui #tutorialOverlay .tutorial-kicker { gap:9px; font-size:12px; }
+body.phone-ui #tutorialOverlay #tutorialTip { margin:12px 0 15px; }
+body.phone-ui #tutorialOverlay .tutorial-actions { gap:6px; }
+body.phone-ui #tutorialOverlay .tutorial-actions button { padding-inline:10px; }
+body.phone-ui #tutorialOverlay #tutorialNext { min-width:84px; }
+@media(max-width:360px) {
+  body.phone-ui #tutorialOverlay .tutorial-card { padding:10px 12px 14px; }
+  body.phone-ui #tutorialOverlay .tutorial-actions button { padding-inline:7px; font-size:15px; }
+  body.phone-ui #tutorialOverlay #tutorialTitle { font-size:20px; }
+  body.phone-ui #tutorialOverlay #tutorialText { line-height:1.68; }
+  body.phone-ui #tutorialOverlay #tutorialTip { margin:10px 0 13px; padding:8px; }
+}
+@media(max-height:440px) and (orientation:landscape) {
+  body.phone-ui #tutorialOverlay .tutorial-card {
+    display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); gap:6px 14px;
+    padding:8px 14px 10px; width:min(710px,100%);
+  }
+  body.phone-ui #tutorialOverlay :is(.tutorial-kicker,.tutorial-actions) { grid-column:1/-1; }
+  body.phone-ui #tutorialOverlay #tutorialTitle { grid-row:2; margin:0; font-size:20px; }
+  body.phone-ui #tutorialOverlay #tutorialText { grid-row:3; font-size:15px; line-height:1.62; }
+  body.phone-ui #tutorialOverlay #tutorialTip { grid-area:2/2/4; padding:7px 9px; margin:0; line-height:1.56; }
+  body.phone-ui.large-text #tutorialOverlay #tutorialText { font-size:16px; }
+  body.phone-ui.large-text #tutorialOverlay #tutorialTip { font-size:15px; }
+}
+
+/* Fourth cup — keep the touch board, sheets and 48px response targets
+   native-sized. The glass and metal are surfaces, never a new hit layer. */
+body.phone-ui #startPanel .home-title-sub { color:#f2e9ce; }
+body.phone-ui #startPanel .home-header { border-color:#a68f62 #74765f #957541; }
+body.phone-ui #startPanel .home-label small { color:#c0d4d8; }
+body.phone-ui #phoneMenuActions { box-shadow:0 -5px 12px #05131d80; }
+body.phone-playing #phoneDock button:not(:disabled) { box-shadow:inset 0 1px #e9f0e333,inset 0 -2px #051a2380; }
+body.phone-playing #phoneDock #phoneBuild,body.phone-playing #phoneDock button[aria-expanded=true] {
+  box-shadow:inset 0 1px #fff0ba,inset 0 -2px #9b6b39;
+}
+@media(orientation:portrait) {
+  body.phone-playing #phoneGuide {
+    background:radial-gradient(ellipse at 0 0,#294b53,transparent 64%),#102633;
+  }
+  #phoneRoomMap button:disabled[data-occupied=empty] { color:#aac3c8; border-color:#4a6c78; }
+  #phoneRoomMap button[data-occupied=bed]:not([aria-pressed=true]) {
+    background:linear-gradient(130deg,#54432d,#312f29); color:#ffe4aa;
+  }
+}
+@media(max-height:490px) and (orientation:landscape) {
+  body.phone-ui #storyDialog #storyReading[data-film] #storyEcho[hidden]+#storyText { grid-row:1/3; }
+  body.phone-ui #storyDialog #storyChoices .story-choice { padding-inline:23px 6px; }
+  body.phone-ui #storyDialog #storyChoices .story-choice::before { left:8px; }
+  body.phone-ui #storyDialog #storyReading #storyText { padding-inline:7px 3px; }
+}
+
+/* The selected rule retains its own icon at native phone size. */
+body.phone-ui #startPanel #modeCards .mode { position:relative; }
+body.phone-ui #startPanel #modeCards .mi {
+  display:inline-flex; width:17px; height:18px; position:absolute; left:9px; top:9px;
+}
+body.phone-ui #startPanel #modeCards .mi .ui-glyph { width:100%; height:100%; }
+body.phone-ui #startPanel #modeCards .mn { padding-left:21px; }
+body.phone-ui #startPanel #experienceCards .mn { gap:4px; }
+body.phone-ui #startPanel #experienceCards .mn::before { width:16px; height:16px; }
+body.phone-ui #startPanel .mode .md { margin-top:4px; text-align:left; }
+@media(max-width:359px) {
+  body.phone-ui #startPanel #modeCards { grid-template-columns:1fr; }
+  body.phone-ui #startPanel #modeCards .mode { padding:8px 11px; }
+  body.phone-ui #startPanel #modeCards .mi { left:11px; }
+  body.phone-ui #startPanel #experienceCards .mn { font-size:14px; }
+}
+#phoneSheet .phone-build { position:relative; }
+#phoneSheet .phone-build[aria-pressed=true] {
+  color:#ffedc6; border-color:#ffdc93; background:#4a3b29; box-shadow:inset 0 0 0 1px #d9ad65;
+}
+#phoneSheet .phone-build[aria-pressed=true]::before {
+  content:""; position:absolute; top:7px; right:6px; width:8px; height:5px;
+  border-left:2px solid #ffdc93; border-bottom:2px solid #ffdc93;
+  transform:rotate(-45deg); pointer-events:none;
+}
+#phoneRoomMap[data-building=true] button[data-occupied=empty] {
+  background:linear-gradient(135deg,#1d504f,#133b41); border-color:#73beb7;
+}
+#phoneRoomMap[data-building=true] .room-cell-plus { color:#d9ffed; font-weight:600; }
+#phoneRoomMap button[data-occupied=building]:not([aria-pressed=true]) {
+  background:linear-gradient(135deg,#2c4952,#192d36); border:1px solid #b89b64; color:#ffde9b;
+}
+#phoneRoomMap button[data-critical=true] { box-shadow:inset 0 -3px #f49982; }
+#phoneGuide:has(#phoneRoomMap[data-building=true]) #phoneSelection { color:#bbf8e1; }
+#phoneGuide:has(#phoneRoomMap[data-building=true]) .phone-room-heading { color:#b4e8e1; }
+body.phone-ui #detail .dhead { padding-right:5px; }
+body.phone-ui #detail .detail-dismiss { color:#eedfc8; background:#193541; border-color:#678b92; }
+body.phone-ui #detail :is(.target-mode-row,#dTargetMode) { font-size:13px; }
+body.phone-ui.large-text #detail .dhead>b { font-size:17px; }
+body.phone-ui.large-text #detail :is(.dhead .dlv,.dhead .dtn,.target-mode-row>small,#dUp i) { font-size:13px; }
+body.phone-playing:has(#hudPower[title^="重开备战"]) #phoneThreat:not([data-danger=true]) {
+  color:#ffe1a1; background:linear-gradient(90deg,#554229,transparent 85%);
+}
+body.phone-playing:has(#hudPower[title^="重开备战"]) #phoneGuide .forecast-head small {
+  color:#ffe1a1;
+}

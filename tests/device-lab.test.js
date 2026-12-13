@@ -13,7 +13,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.deepEqual(Buffer.from(await part.arrayBuffer()),music.subarray(0,16),'the actual music file supports byte ranges');
   const suffix=await fetch(base+'/audio/game-loop.mp3',{headers:{Range:'bytes=-7'}});assert.deepEqual(Buffer.from(await suffix.arrayBuffer()),music.subarray(-7));
   assert.equal((await fetch(base+'/audio/game-loop.mp3',{headers:{Range:'bytes='+music.length+'-'}})).status,416);
-  const video=await fetch(base+'/assets/story/01-wake-0307.mp4',{headers:{Range:'bytes=0-31'}});assert.equal(video.status,206);assert.equal((await video.arrayBuffer()).byteLength,32);
+  const video=await fetch(base+'/assets/story-original/01-wake_0307.mp4',{headers:{Range:'bytes=0-31'}});assert.equal(video.status,206);assert.equal((await video.arrayBuffer()).byteLength,32);
   const runtime=await fetch(base+'/audio-runtime.js');assert.equal(runtime.status,200);assert.ok((await runtime.text()).includes('const SFX ='));
   assert.equal((await fetch(base+'/report',{method:'POST',body:'{}'})).status,403);
   assert.equal((await fetch(base+'/report',{method:'POST',headers:{'X-Device-Lab-Token':token},body:'['})).status,400);

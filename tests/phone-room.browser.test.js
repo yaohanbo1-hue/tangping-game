@@ -10,7 +10,7 @@ const server=http.createServer((req,res)=>{const url=new URL(req.url,'http://loc
     const browser=await engine.launch(process.platform==='linux'&&engine===webkit?{env:{...process.env,WEBKIT_SKIA_ENABLE_CPU_RENDERING:'1'}}:{});
     try{
       const page=await browser.newPage({viewport:{width,height},isMobile:true,hasTouch:true}),errors=[];page.on('pageerror',e=>errors.push(e.message));
-      await page.goto('http://127.0.0.1:'+server.address().port);await page.locator('[data-experience="combat"]').tap();await page.locator('#phoneMenuStart').tap();
+      await page.goto('http://127.0.0.1:'+server.address().port);await page.locator('[data-experience="combat"]').tap();await page.locator('#phoneMenuStart').tap();await page.locator('#tutorialSkip').tap();
       await page.evaluate(large=>{paused=true;G.gold=5000;SFX.on=false;Accessibility.set('textSize',large?'large':'normal');TouchControls.update();},large);
       assert.equal(await page.locator('[data-room-cell]').count(),40);
       await page.locator('#phoneBuild').tap();await page.locator('[data-build="turret"]').tap();

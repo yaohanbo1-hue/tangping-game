@@ -25,12 +25,13 @@ async function exercise(engine,name,mobile) {
   page.setDefaultTimeout(20000);
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',msg=>{if(msg.type()==='error' && /^\[(loop|init)\]/.test(msg.text())) errors.push(msg.text());});
-  page.on('request',r=>{if(r.url().includes('/assets/story/'))videos.push(r.url());});
+  page.on('request',r=>{if(r.url().includes('/assets/story-original/'))videos.push(r.url());});
   try {
     if(mobile)await page.addInitScript(()=>localStorage.setItem('tangping_phone_controls','off'));
     await page.goto('http://127.0.0.1:'+server.address().port+'/');
     await page.locator('#experienceCards [data-experience="combat"]').click();
     await page.locator('#btnStart').click();
+    await page.locator('#tutorialSkip').click();
     await page.waitForFunction(()=>G && G.experience==='combat' && !paused);
     assert.equal(await page.locator('#techList .tech').count(),28,'all four technology tiers are mounted');
     assert.equal(await page.locator('#techList [data-k="annihilation"]').count(),1,'tier four remains available in the UI');
@@ -70,6 +71,7 @@ async function exercise(engine,name,mobile) {
     await page.waitForFunction(()=>G.state==='win');
     assert.equal(await page.evaluate(()=>META.endingIds.length),0,'combat does not unlock endings');
     await page.locator('#restartCombat').click();
+    await page.locator('#tutorialSkip').click();
     await page.waitForFunction(()=>G.wave===0 && G.experience==='combat' && !G.over);
     assert.equal(await page.evaluate(()=>Object.keys(G.storyState.events).length),0,'restart clears ledger');
     assert.equal(videos.length,0);

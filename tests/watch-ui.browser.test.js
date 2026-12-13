@@ -14,19 +14,27 @@ const server=http.createServer((req,res)=>{const name=new URL(req.url,'http://lo
    const browser=await engine.launch(process.platform==='linux'&&engine===webkit?{env:{...process.env,WEBKIT_SKIA_ENABLE_CPU_RENDERING:'1'}}:{});
    const context=await browser.newContext({viewport,isMobile:phone,hasTouch:phone}),page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(15000);
    try{
-    await page.goto('http://127.0.0.1:'+server.address().port+'/');await page.locator('[data-experience="combat"]').click();await page.locator(phone?'#phoneMenuStart':'#btnStart').click();
+    await page.goto('http://127.0.0.1:'+server.address().port+'/');await page.locator('[data-experience="combat"]').click();await page.locator(phone?'#phoneMenuStart':'#btnStart').click();await page.locator('#tutorialSkip').click();
     await page.evaluate(large=>{hideStoryDialog();paused=false;G.wave=2;G.state='build';G.prepTimer=9999;G.gold=5000;G.power=5000;G.doors[0].hp=100;NightWatch.init();Accessibility.set('textSize',large?'large':'normal');SFX.on=false;Music.setEnabled(false);WatchUI.update(1);},large);
     async function open(){if(phone){await page.locator('#phoneMore').click();await page.locator('[data-native="watch"]').click();}else await page.locator('#watchEntry').click();await page.locator('#watchNotebook').waitFor({state:'visible'});}
     await open();assert.equal(await page.evaluate(()=>paused),true);assert.equal(await page.evaluate(()=>WatchUI.isOpen()),true);
     assert.equal(await page.locator('#watchEntry').evaluate(el=>el.hidden),true,'opening immediately hides the desktop notebook entry');
     const layout=await page.locator('.watch-notebook').evaluate(el=>{const r=el.getBoundingClientRect();return{left:r.left,right:r.right,top:r.top,bottom:r.bottom,overflow:el.scrollWidth-el.clientWidth};});
     assert.ok(layout.left>=0&&layout.right<=viewport.width&&layout.top>=0&&layout.bottom<=viewport.height);assert.ok(layout.overflow<=1);
-    const choiceReasons=await page.evaluate(()=>[...document.querySelectorAll('.watch-choice-reason')].filter(p=>p.textContent.trim()).map(p=>{const r=p.getBoundingClientRect(),card=p.parentElement,cr=card.getBoundingClientRect(),br=card.querySelector('button').getBoundingClientRect();return{text:p.textContent,top:r.top,bottom:r.bottom,cardBottom:cr.bottom,buttonBottom:br.bottom,overlapsOtherAction:[...document.querySelectorAll('.watch-choice-action')].filter(b=>b!==card.querySelector('button')).some(b=>{const o=b.getBoundingClientRect();return r.left<o.right&&r.right>o.left&&r.top<o.bottom&&r.bottom>o.top;})};}));
-    assert.ok(choiceReasons.length>0,'fixture includes a real disabled reason');for(const reason of choiceReasons){assert.ok(reason.top>=reason.buttonBottom-1&&reason.bottom<=reason.cardBottom+1,'disabled reason remains in its own card: '+JSON.stringify(reason));assert.equal(reason.overlapsOtherAction,false,'disabled reason is never covered by another choice');}
+    const choiceRects=await page.evaluate(()=>[...document.querySelectorAll('.watch-choice-action')].map(b=>{
+      const r=b.getBoundingClientRect();return{disabled:b.disabled,txt:b.textContent,top:r.top,bottom:r.bottom,width:r.width,height:r.height,left:r.left,right:r.right};
+    }));
+    assert.equal(choiceRects.length,3);
+    for(const [index,r] of choiceRects.entries()) {
+      assert.ok(!r.disabled&&r.height>=44&&r.width>=44&&!/付出|金币|补给|电力|押金|奖励/.test(r.txt),'every note and pass is free');
+      for(const other of choiceRects.slice(index+1)) assert.ok(r.right<=other.left+1||other.right<=r.left+1||r.bottom<=other.top+1||other.bottom<=r.top+1,'choice buttons do not overlap');
+    }
+    const beforeNote=await page.evaluate(()=>JSON.stringify([G.gold,G.power,G.souls,G.waveSpentGold,G.stats,G.fate,G.skills,G.bed,G.doors,G.runeBag,G.tech]));
     await page.screenshot({path:path.join(out,name+'-decision.png')});
     const keyState=await page.evaluate(()=>JSON.stringify(G.skills));await page.keyboard.press('q');assert.equal(await page.evaluate(()=>JSON.stringify(G.skills)),keyState,'notebook keeps gameplay shortcuts out');
     const firstChoice=page.locator('[data-choice="prepare"]');await firstChoice.scrollIntoViewIfNeeded();const chosen=await firstChoice.boundingBox();assert.ok(chosen.height>=44&&chosen.width>=44);await firstChoice.click();
-    assert.equal(await page.locator('[data-choice]').count(),0,'a chosen opportunity cannot be paid twice');
+    assert.equal(await page.locator('[data-choice]').count(),0,'a letter cannot be submitted twice');
+    assert.equal(await page.evaluate(()=>JSON.stringify([G.gold,G.power,G.souls,G.waveSpentGold,G.stats,G.fate,G.skills,G.bed,G.doors,G.runeBag,G.tech])),beforeNote,'writing a letter has no tactical effect');
     assert.ok(['watchResult','watchActive'].includes(await page.evaluate(()=>document.activeElement.id)),'accepted choices move focus to a readable outcome without rebuilding the notebook');
     const expectedRoomMessage=await page.evaluate(()=>{const message=NightWatch.view().roomMessage;return{object:!!message&&typeof message==='object',text:[message?.speaker,message?.text].filter(Boolean).join(' · ')};});
     assert.equal(expectedRoomMessage.object,true,'actual roommate messages are structured objects');assert.equal(await page.locator('#watchRoommate').textContent(),expectedRoomMessage.text,'structured roommate messages render the speaker and actual text');
@@ -51,11 +59,11 @@ const server=http.createServer((req,res)=>{const name=new URL(req.url,'http://lo
     assert.deepEqual(handoff,{notebook:false,storyVisible:'flex',storyLocked:'true',paused:true},'a real story choice takes pause ownership from an already open notebook');
     await page.evaluate(()=>hideStoryDialog());assert.equal(await page.evaluate(()=>paused),false,'closing the interrupting story restores the originally running game');
     await page.evaluate(()=>{paused=true;G.wave=6;G.state='build';NightWatch.init();NightWatch.choose('prepare');WatchUI.update(1);});await open();
-    assert.equal(await page.locator('#watchActive').isVisible(),true,'a real next-wave overclock commitment is visible');assert.equal(await page.locator('#watchActive progress').isVisible(),false,'a whole-wave commitment never invents a numeric completion bar');assert.ok((await page.locator('#watchActive small').textContent()).includes('本波结束后结算'));await page.locator('#watchClose').click();
+    assert.equal(await page.locator('#watchActive').isVisible(),true,'a real pending note is visible');assert.equal(await page.locator('#watchActive progress').isVisible(),false,'a letter never invents numeric progress');assert.ok((await page.locator('#watchActive small').textContent()).includes('回来读回信'));await page.locator('#watchClose').click();
     await page.evaluate(()=>{G.experience='story';StoryFlow.setPlayback(true);showStoryDialog({speaker:'旁白',text:'灯还亮着。',choices:[{text:'继续守夜',effect:''}]});});assert.equal(await page.evaluate(()=>WatchUI.open()),false,'notebook never takes over a story choice');await page.evaluate(()=>hideStoryDialog());
     await page.evaluate(()=>{showNPCPanel();});assert.equal(await page.evaluate(()=>WatchUI.open()),false,'notebook never takes focus over the resident panel');await page.evaluate(()=>document.getElementById('npcPanel').style.display='none');
     await open();await page.evaluate(()=>{document.getElementById('npcPanel').style.display='block';paused=true;WatchUI.update(1);});assert.equal(await page.evaluate(()=>WatchUI.isOpen()),false);assert.equal(await page.evaluate(()=>paused),true,'a newly visible modal keeps its pause ownership');await page.evaluate(()=>document.getElementById('npcPanel').style.display='none');
-    assert.deepEqual(errors,[]);reports.push({name,viewport,large,physicalDevice:false,layout,choiceReasons,responseRects,errors});fs.writeFileSync(path.join(out,'validation.json'),JSON.stringify({platform:process.platform,requested:process.argv.includes('--chromium-only')?'chromium-only':'chromium-and-webkit',physicalDevice:false,reports},null,2));console.log(name+': real notebook actions, discoveries, safe layout, focus and pause ownership passed');
+    assert.deepEqual(errors,[]);reports.push({name,viewport,large,physicalDevice:false,layout,choiceRects,responseRects,errors});fs.writeFileSync(path.join(out,'validation.json'),JSON.stringify({platform:process.platform,requested:process.argv.includes('--chromium-only')?'chromium-only':'chromium-and-webkit',physicalDevice:false,reports},null,2));console.log(name+': real notebook actions, discoveries, safe layout, focus and pause ownership passed');
    }finally{await context.close();await browser.close();}
   }
  }finally{server.close();}

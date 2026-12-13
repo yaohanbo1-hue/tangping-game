@@ -117,51 +117,154 @@ const BuildingArt=(()=>{
         if(b==='a')for(let i=0;i<6;i++){const an=i*TAU/6;crystal(c,Math.cos(an)*23,Math.sin(an)*23,6,a);}
         if(b==='b'){plate(c,-25,17,50,7);crystal(c,0,-29,9,a,1.15);}
         break;
+      // Utility silhouettes have to survive the small phone board as well as
+      // the level-up panel: open gantry, rotor, tongs, shield, aerial, vault.
       case 'miner':
-        plate(c,-23,-3,46,26,'#514d40');rect(c,-26,18,52,7,cloth,rim);
-        for(const x of [-19,15]) {rect(c,x,-25,5,39,bronze,dark);bolts(c,x+2,-20,0,28);}
-        if(b==='b') {
-          plate(c,-15,-22,30,33,'#66523c');rect(c,-11,-15,22,13,dark,bronze);
-          for(let i=0;i<3;i++)poly(c,[[-10+i*7,-4],[-7+i*7,-13],[-3+i*7,-4]],'#dca764',null);
-          rect(c,13,-30,9,15,metal,rim);rect(c,-20,10,40,7,bronze,dark);
-        } else {
-          rect(c,-12,-27,24,8,metal,rim);rect(c,-3,-20,6,36,'#8d9d99',dark);
-          for(let i=0;i<(b==='a'?6:4);i++)line(c,-9,-15+i*5,9,-20+i*5,bronze,3);
-          if(b==='a') {plate(c,-29,3,9,24);plate(c,20,3,9,24);}
+        plate(c,-26,-1,52,24,'#695238');
+        rect(c,-29,17,58,8,cloth,rim);
+        if(b==='b'){
+          for(const [x,y] of [[-26,-21],[15,-31]]){
+            rect(c,x,y,9,30,brushed(c,x,y,9,30,'#945438'),dark);
+            rect(c,x-1,y,11,5,'#ce9b64',dark);rect(c,x+2,y-1,5,2,dark);
+          }
+          poly(c,[[-18,-13],[-11,-23],[11,-23],[18,-13],[15,11],[-15,11]],'#ac6740');
+          rect(c,-14,-16,28,20,'#521f1c',bronze);
+          poly(c,[[-12,1],[-11,-10],[-5,-6],[-1,-15],[3,-8],[8,-13],[12,1]],'#f9974c',null);
+          rect(c,-20,5,40,6,'#d89e56',dark);rect(c,-14,7,23,2,'#fff2b3');
+        }else{
+          const wide=b==='a';
+          for(const side of [-1,1]){
+            const x=wide?22:17;
+            poly(c,[[side*(x+5),16],[side*(x+4),-11],[side*13,-29],[side*9,-22],[side*(x-4),-7],[side*(x-4),16]],'#ad8751');
+            line(c,side*(x+1),-7,side*(x+1),14,'#f4cc7f',2);
+            if(wide){
+              oval(c,side*22,-12,10,10,metal,bronze);
+              oval(c,side*22,-12,7,7,dark,rim);
+              for(let j=0;j<3;j++)line(c,side*22+Math.sin(j)*6,-12-Math.cos(j)*6,side*22-Math.sin(j)*6,-12+Math.cos(j)*6,bronze,2);
+            }
+          }
+          plate(c,-15,-28,30,10,'#917247');
+          rect(c,-9,-30,18,5,'#ffe39a',dark);
+          rect(c,-4,-19,8,32,'#b4baac',dark);
+          for(let i=0;i<(wide?5:4);i++){
+            const y=-13+i*6;
+            poly(c,[[-10,y],[10,y-5],[10,y],[-10,y+5]],'#eaaa41');
+            line(c,-8,y+1,8,y-3,'#ffde8d',1.4);
+          }
+          if(wide)for(const x of [-31,21])plate(c,x,3,10,22);
         }
         break;
-      case 'generator':
-        plate(c,-25,-10,50,30,'#3e5459');rect(c,-28,17,56,7,cloth,rim);
-        if(b==='b'){coil(c,-17,-17,11,a);coil(c,17,-17,11,a);line(c,-17,-4,17,-4,bronze,3);}
-        else {oval(c,0,-7,b==='a'?20:16,b==='a'?20:16,dark,rim);oval(c,0,-7,b==='a'?14:10,b==='a'?14:10,a,bronze);
-          if(b==='a')for(const x of [-27,22])rect(c,x,-24,5,40,bronze,dark);}
-        for(let i=0;i<4;i++)rect(c,-18+i*10,14,5,3,bronze);break;
-      case 'repair':
-        plate(c,-24,0,48,23,'#3b514c');rect(c,-16,-4,32,12,cloth,rim);
-        for(const x of b==='a'?[-29,-17,17,29]:[-24,24]) {
-          line(c,x,7,x*.8,-15,bronze,4);line(c,x*.8,-15,x*.4,-23,rim,3);
-          line(c,x*.4,-23,x*.4-3,-28,metal,2);line(c,x*.4,-23,x*.4+3,-28,metal,2);
+      case 'generator': {
+        const reactor=b==='a',r=reactor?21:17;
+        plate(c,-27,-10,54,32,'#366075');
+        if(b==='b'){
+          for(const x of [-17,17]){
+            rect(c,x-6,-21,12,28,metal,dark);
+            for(let j=0;j<3;j++)rect(c,x-8,-14+j*6,16,4,'#d8ae74',dark);
+            coil(c,x,-19,12,a);
+          }
+          rect(c,-5,-9,10,16,dark,rim);rect(c,-2,-6,4,10,a);
+        }else{
+          for(const s of [-1,1]){
+            const x=s*22;
+            plate(c,x-6,reactor?-25:-14,12,reactor?41:24,reactor?'#3a798c':'#566b75');
+            for(let i=0;i<(reactor?5:3);i++)rect(c,x-6,-10+i*5,12,3,'#75a4ae',dark);
+          }
+          oval(c,0,-6,r+2,r+2,'#416677',rim);
+          oval(c,0,-6,r-2,r-2,'#0a2938',reactor?a:bronze);
+          if(reactor){
+            for(let i=0;i<6;i++)arc(c,0,-6,r-5,i*TAU/6,i*TAU/6+.75,a,4);
+            crystal(c,0,-6,10,'#59d6f2',1.3);
+          }else{
+            poly(c,[[-1,-19],[10,-19],[2,-8],[10,-8],[-6,9],[-3,-4],[-10,-4]],a);
+            line(c,1,-17,7,-17,'#d4fff6',2);
+          }
         }
-        if(b==='b'){coil(c,-12,-15,8,a);coil(c,12,-15,8,a);arc(c,0,-11,18,Math.PI,TAU,a,2);}
-        else {rect(c,-10,-18,20,19,dark,rim);rect(c,-2,-15,4,12,a);rect(c,-6,-11,12,4,a);}
+        rect(c,-29,17,58,7,cloth,rim);break;
+      }
+      case 'repair':
+        plate(c,-25,0,50,24,'#3b5d51');
+        for(const s of [-1,1]){
+          const small=b==='a';
+          for(const x of small?[14,29]:[23]){
+            const elbow=s*(x+1),tip=s*(x-5),top=small&&x===14?-29:-23;
+            line(c,s*x,5,elbow,-12,dark,7);line(c,s*x,5,elbow,-12,bronze,4);
+            line(c,elbow,-12,tip,top,rim,4);oval(c,elbow,-12,4,4,metal,bronze);
+            line(c,tip,top,tip-4,top-5,'#c3dfcc',2.5);
+            line(c,tip,top,tip+4,top-5,'#c3dfcc',2.5);
+          }
+        }
+        if(b==='b'){
+          arc(c,0,-6,25,Math.PI,TAU,a,2.5);
+          for(const x of [-15,15])coil(c,x,-13,8,'#76dbd3');
+        }
+        plate(c,-14,-21,28,28,'#21453b');
+        rect(c,-11,-18,22,21,'#0d2728');
+        rect(c,-3,-17,6,19,a);rect(c,-9,-11,18,7,a);
         bolts(c,-18,12,36,0);break;
       case 'shield':
-        poly(c,[[-28,13],[-20,-13],[0,-23],[20,-13],[28,13],[0,26]],metal,rim);
-        if(b==='b')for(const side of [-1,1])poly(c,[[side*2,-16],[side*21,-23],[side*29,4],[side*6,11]],'#668791',bronze);
-        else {oval(c,0,0,b==='a'?25:20,14,dark,bronze);arc(c,0,0,b==='a'?21:16,Math.PI,TAU,a,4);
-          if(b==='a')for(const x of [-22,0,22])crystal(c,x,-15,6,a);}
-        oval(c,0,4,6,4,a,rim);break;
+        plate(c,-25,9,50,15);
+        if(b==='b'){
+          for(const s of [-1,1]){
+            poly(c,[[s*2,-16],[s*24,-29],[s*30,3],[s*7,18]],'#5698ae','#d6b47e',2);
+            poly(c,[[s*7,-14],[s*17,-20],[s*12,8],[s*7,10]],'#c6f0e9',null);
+            line(c,s*21,-20,s*16,6,'#a6ddd9',1.8);
+          }
+        }else{
+          if(b==='a')for(const x of [-22,0,22])crystal(c,x,x?-16:-26,9,a,1.25);
+          poly(c,[[-22,-16],[0,-25],[22,-16],[19,6],[0,22],[-19,6]],'#152b39','#86ced2',2);
+          poly(c,[[-17,-13],[0,-20],[17,-13],[14,4],[0,16],[-14,4]],'#346577',a,1.5);
+          poly(c,[[0,-19],[16,-13],[13,4],[0,15]],'#244055',null);
+          poly(c,[[0,-14],[8,-6],[0,7],[-8,-6]],a);
+          poly(c,[[0,-14],[0,7],[-8,-6]],'#c4f3e7',null);
+        }
+        break;
       case 'amp':
-        plate(c,-24,9,48,15);line(c,-16,14,0,-24,bronze,3);line(c,16,14,0,-24,bronze,3);
-        if(b==='b'){oval(c,0,-10,28,10,'#7a8b89',rim);arc(c,0,-10,23,0,Math.PI,dark,2);line(c,-18,-10,18,-10,bronze);line(c,0,-24,0,-6,a,3);}
-        else {rect(c,-8,-29,16,38,dark,rim);for(let i=0;i<(b==='a'?5:3);i++)rect(c,-15,-25+i*7,30,3,bronze,dark);oval(c,0,-26,4,4,a);}
+        plate(c,-25,8,50,16);
+        if(b==='b'){
+          plate(c,-6,-6,12,20,'#667574');
+          poly(c,[[-29,-15],[-20,-2],[0,6],[20,-2],[29,-15]],metal,bronze);
+          oval(c,0,-15,29,9,'#aabfb4',rim);oval(c,0,-15,23,6,'#193342',bronze);
+          line(c,0,-25,0,-10,a,3);oval(c,0,-25,4,4,a,dark);
+        }else{
+          const wide=b==='a';
+          for(const s of [-1,1]){
+            line(c,s*20,12,0,-24,dark,8);line(c,s*20,12,0,-24,bronze,4);
+            if(wide){
+              for(let j=0;j<3;j++){
+                const x=s*(17+j*5),y=-2-j*6;
+                poly(c,[[x,y],[x+s*3,y-12],[x-s*6,y-7]],'#e4bc70');
+              }
+            }
+          }
+          line(c,0,10,0,-25,rim,3);line(c,-12,1,12,1,bronze,3);
+          poly(c,[[0,-28],[9,-14],[0,-5],[-9,-14]],'#905731',a,2);
+          crystal(c,0,-15,5,a,1.4);
+        }
         break;
       case 'bank':
-        plate(c,-26,-16,52,40,'#52564d');rect(c,-19,-10,34,28,'#2e4346',bronze);
-        oval(c,-1,4,11,11,metal,rim);line(c,-9,4,7,4,bronze,3);line(c,-1,-4,-1,12,bronze,3);
-        rect(c,18,-7,4,22,bronze,dark);bolts(c,-21,-11,42,29);
-        if(b==='a') {for(let i=0;i<4;i++)rect(c,-18+i*10,-22-i*2,7,7+i*2,bronze,dark);}
-        if(b==='b'){crystal(c,0,-24,11,'#bc9bcd');for(const x of [-24,24])rect(c,x-4,-25,8,15,'#6a5974',rim);}
+        plate(c,-27,-15,54,38,'#5d604e');
+        if(b==='a'){
+          for(let i=0;i<4;i++){
+            const y=-20-i*5;
+            rect(c,-19+i*10,y,9,-13-y,'#bd8647',dark);rect(c,-18+i*10,y+1,7,3,'#ffe295');
+          }
+        }else if(b==='b'){
+          arc(c,0,-9,19,Math.PI,TAU,'#b599d0',4);
+          crystal(c,0,-23,11,'#ba86eb',1.25);
+        }else{
+          poly(c,[[-30,-13],[0,-30],[30,-13]],'#a07437','#deb067',2);
+          poly(c,[[-17,-16],[0,-26],[17,-16]],'#574633',null);
+          oval(c,0,-20,4,4,'#ffda74',dark);
+        }
+        rect(c,-29,-14,58,5,'#deb675',dark);rect(c,-29,17,58,7,metal,rim);
+        for(const x of [-22,22]){
+          rect(c,x-3,-9,6,25,b==='b'?'#aa8fc5':'#c19c5b',dark);
+          line(c,x-1,-7,x-1,14,'#ffdea1');
+          rect(c,x-5,13,10,5,bronze,dark);
+        }
+        oval(c,-1,4,13,13,'#142835',bronze);oval(c,-1,4,10,10,metal,rim);
+        for(let j=0;j<3;j++)line(c,-1+9*Math.sin(j),4-9*Math.cos(j),-1-9*Math.sin(j),4+9*Math.cos(j),'#f1c774',2.4);
         break;
     }
     chassisDetails(c,type,b,a);
@@ -239,14 +342,13 @@ const BuildingArt=(()=>{
   function chassisDetails(c,type,b,a) {
     switch(type) {
       case 'miner':
-        for(const x of [-17,17]){line(c,x,-19,x,10,'#d4bd8c',1.2);rect(c,x-3,9,6,7,metal,dark);}
-        rect(c,-12,17,24,4,'#263b45',bronze);vents(c,-8,18,1,16);
-        if(b==='b'){gauge(c,17,-20,'#914b37',3);line(c,-10,-16,9,-16,'#e4c18d');}
+        rect(c,-14,15,28,5,dark,bronze);
+        for(let i=0;i<4;i++)rect(c,-11+i*6,16,4,2,'#ffd676');
+        if(b==='b')gauge(c,23,-10,'#914b37',4);
         break;
       case 'generator':
-        for(const x of [-22,18]){rect(c,x,-2,4,13,dark);line(c,x,0,x+3,0,rim);line(c,x,5,x+3,5,rim);}
-        rect(c,-13,8,26,4,'#293c43',bronze);rect(c,-10,9,9,2,a);
-        if(b!=='b'){arc(c,0,-7,b==='a'?17:13,-2.75,-1.05,'#d1c79d',2);arc(c,0,-7,b==='a'?17:13,.3,1.6,'#2e4c59',2);}
+        rect(c,-16,11,32,5,'#293c43',bronze);rect(c,-14,12,19,2,a);
+        if(b!=='b')arc(c,0,-6,b==='a'?21:17,-2.75,-1.05,'#cbe8d9',2);
         break;
       case 'turret':
         rect(c,-25,1,7,15,'#71684d',dark);for(let i=0;i<3;i++){rect(c,-24,3+i*4,4,2,'#c6ae72');}
@@ -284,8 +386,8 @@ const BuildingArt=(()=>{
         for(const x of [-21,21])oval(c,x,2,3,3,bronze,dark);
         rect(c,-10,10,20,7,'#1d343b',rim);rect(c,-7,12,4,2,'#a5c0a7');rect(c,-1,12,8,2,'#8c9b79');break;
       case 'shield':
-        for(const x of [-19,15]){plate(c,x,10,5,10,'#54727a');rect(c,x+1,11,2,4,'#abd1cc');}
-        arc(c,0,0,b==='a'?25:20,0,Math.PI,'#718d93',2);break;
+        for(const x of [-22,17]){plate(c,x,10,5,10,'#54727a');rect(c,x+1,11,2,4,'#abd1cc');}
+        break;
       case 'amp':
         rect(c,-15,15,30,4,'#293f46',bronze);for(const x of [-11,-4,3,10])rect(c,x,16,3,2,'#c9b275');
         for(const x of [-18,18])oval(c,x,12,2,2,dark,rim);break;
@@ -405,22 +507,34 @@ const BuildingArt=(()=>{
     const phase=motion?t*2:0;
     switch(b.type) {
       case 'miner':
-        if(b.branch==='b'){c.globalAlpha=.5+Math.sin(phase)*.2;rect(c,-8,-12,16,9,'#d7a86b');c.globalAlpha=1;}
-        else {const y=motion?((t*10)%5):0;for(let i=0;i<3;i++)line(c,-7,-12+i*5+y,7,-17+i*5+y,'#c9b78d',1.2);}
+        if(b.branch==='b'){
+          c.globalAlpha=.4+Math.sin(phase)*.18;rect(c,-10,-6,20,7,'#ffda80');c.globalAlpha=1;
+        }else{
+          const y=motion?((t*10)%6):0;
+          for(let i=0;i<3;i++)line(c,-8,-12+i*6+y,8,-16+i*6+y,'#ffdfa3',1.4);
+        }
         break;
       case 'generator':
-        if(b.branch==='b'){const flash=hot?'#d6ece0':a;line(c,-16,-23,-4,-26,flash,hot?2:1);line(c,-4,-26,3,-19,flash,hot?2:1);line(c,3,-19,16,-23,flash,hot?2:1);}
-        else for(let i=0;i<3;i++){const n=phase+i*TAU/3;poly(c,[[0,-7],[Math.cos(n)*11,-7+Math.sin(n)*11],[Math.cos(n+.7)*7,-7+Math.sin(n+.7)*7]],bronze,null);}
+        if(b.branch==='b'){
+          const flash=hot?'#d6ece0':a;
+          line(c,-16,-23,-4,-26,flash,hot?2:1);line(c,-4,-26,3,-19,flash,hot?2:1);line(c,3,-19,16,-23,flash,hot?2:1);
+        }else{
+          for(let i=0;i<3;i++){
+            const n=phase+i*TAU/3;
+            arc(c,0,-6,b.branch==='a'?18:13,n,n+.53,'#d5f4e9',1.8);
+          }
+        }
         break;
       case 'repair':
-        c.save();c.translate(0,-11);c.rotate(motion?Math.sin(phase)*.18:0);line(c,-7,0,7,0,'#b6d3ba',2);line(c,0,-6,0,6,'#b6d3ba',2);c.restore();break;
+        c.save();c.translate(0,-8);c.rotate(motion?Math.sin(phase)*.12:0);
+        line(c,-7,0,7,0,'#d7ffe4',2);line(c,0,-7,0,7,'#d7ffe4',2);c.restore();break;
       case 'shield':
-        c.globalAlpha=.6;arc(c,0,-1,b.branch==='a'?23:18,Math.PI+(motion?Math.sin(phase)*.04:0),TAU,a,1.3);c.globalAlpha=1;break;
+        c.globalAlpha=.56;arc(c,0,0,b.branch==='a'?28:24,3.48+Math.sin(phase)*.04,5.95,a,1.3);c.globalAlpha=1;break;
       case 'amp':
-        for(let i=0;i<2;i++)arc(c,0,-22,9+i*5,-2.7,-.45,bronze,1.2);oval(c,0,-22,2,2,a);break;
+        for(let i=0;i<2;i++)arc(c,0,-21,8+i*5,-2.6,-.54,bronze,1.5);break;
       case 'bank':
         if(b.branch==='b'){c.globalAlpha=.65+Math.sin(phase)*.12;crystal(c,0,-24,4,'#e2c7dc');c.globalAlpha=1;}
-        else for(let i=0;i<3;i++)rect(c,16,-9+i*6,3,3,i===(Math.floor(phase)%3)?a:bronze);
+        else for(let i=0;i<3;i++)rect(c,14,-7+i*6,3,3,i===(Math.floor(phase)%3)?a:bronze);
         break;
     }
     c.globalAlpha=.65+(motion?Math.sin(phase)*.15:0);oval(c,-17,14,1.6,1.6,a);c.globalAlpha=1;

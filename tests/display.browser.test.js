@@ -36,7 +36,7 @@ async function exercise(engine, name, mobile) {
     await page.locator('.home-audio summary').click();
     await page.locator('#uiEffects').selectOption('simple');
     await page.locator('[data-experience="combat"]').click();
-    await page.locator('#btnStart').click();
+    await page.locator('#btnStart').click();await page.locator('#tutorialSkip').click();
     await page.evaluate(() => {
       G.gold = 10000; paused = true;
       globalThis.touchTrace = [];
@@ -149,8 +149,8 @@ async function exercise(engine, name, mobile) {
     assert.ok(tipPosition.textY > tipPosition.forecastBottom + 10 && tipPosition.textY < tipPosition.controlsTop - 10, 'command tip does not overlap forecast or controls');
     await page.screenshot({ path: path.join(output, name + '-controls.png') });
 
-    // A failed video request must leave the authored choice, rewards and pause usable.
-    await page.route('**/assets/story/**', route => route.abort());
+    // A failed video request must leave the authored choice and pause usable without affecting economy.
+    await page.route('**/assets/story-original/**', route => route.abort());
     await page.evaluate(() => {
       newGame(); G.experience = 'story'; G.wave = 1; paused = false; StoryFlow.setPlayback(true);
       showStoryDialog(WAVE_STORY[0]);
@@ -162,9 +162,10 @@ async function exercise(engine, name, mobile) {
     assert.equal(await page.evaluate(() => paused), true);
     await page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); });
     assert.equal(await page.evaluate(() => paused), true, 'story-owned pause survives return');
+    const goldBefore = await page.evaluate(() => G.gold);
     await page.locator('#storyText').click();
     await page.locator('#storyChoices button').nth(1).click();
-    assert.equal(await page.evaluate(() => G.gold), 50, 'video failure cannot lose or duplicate choice rewards');
+    assert.equal(await page.evaluate(() => G.gold), goldBefore, 'video failure and narrative choice cannot change gold');
     await page.locator('#storyNext').click();
     assert.equal(await page.evaluate(() => paused), false);
     assert.equal(await page.locator('#storyMedia video').count(), 0, 'closed story releases video');

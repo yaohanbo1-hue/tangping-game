@@ -29,7 +29,7 @@ function check(value, message) { assert.ok(value, message); checks++; }
   check(g.errors.length===0, g.errors.join('\n'));
 }
 
-// Identity / playback / finite-infinite state matrix and persisted rewards.
+// Identity / playback / finite-infinite state matrix and choice neutrality.
 for (const experience of ['story','combat']) for (const mode of ['limited','unlimited']) for (const playback of [true,false]) {
   const g = createGame();
   g.run(`newGame(); G.experience='${experience}'; G.mode='${mode}'; paused=false; StoryFlow.setPlayback(${playback}); startWave();`);
@@ -69,12 +69,14 @@ for (const experience of ['story','combat']) for (const mode of ['limited','unli
 {
   const g=createGame();
   g.run("newGame(); G.wave=1; G.state='wave'; paused=false; showStoryDialog(WAVE_STORY[0]);");
-  const snap=g.run('JSON.parse(JSON.stringify(SaveSystem.capture()))');
+  const before=g.run('G.gold'),snap=g.run('JSON.parse(JSON.stringify(SaveSystem.capture()))');
   g.run('newGame('+JSON.stringify(snap)+')');
-  check(g.run('G.gold')===50, 'interrupted branch resolves on restore once');
+  check(g.run('G.gold')===before && !g.run('StoryFlow.answerAt(1)'), 'restore cannot choose or grant on behalf of a player');
   const again=g.run('JSON.parse(JSON.stringify(SaveSystem.capture()))');
   g.run('newGame('+JSON.stringify(again)+')');
-  check(g.run('G.gold')===50, 'second restore keeps reward once');
+  check(g.run('G.gold')===before, 'second restore also stays neutral');
+  g.run('startWave()'); g.advance(850);
+  check(g.run('currentStory===WAVE_STORY[0] && G.storyState.events["wave:1"].status==="pending"'), 'interrupted dialogue is re-presented after restarting the wave');
   g.run("newGame(); const old=SaveSystem.capture(); old.v=6; delete old.run.experience; delete old.run.storyState; globalThis.migrated=SaveSystem.migrate(old); newGame(migrated);");
   check(g.run("G.experience==='story'"), 'legacy identity defaults to story');
   check(g.run('SaveSystem.migrate({v:99,run:{}})===null'), 'future format rejected');

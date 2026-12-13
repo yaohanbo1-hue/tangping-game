@@ -2,9 +2,11 @@ const $ = id => document.getElementById(id);
 const uiIcon = (key, fallback = '◇') => typeof UiArt !== 'undefined' ? UiArt.icon(key) : fallback;
 const uiBuilding = (key, branch, fallback) => typeof UiArt !== 'undefined' ? UiArt.building(key, branch) : fallback;
 const uiEnemy = (key, fallback) => typeof UiArt !== 'undefined' ? UiArt.enemy(key) : fallback;
+// 仅用于本局消耗；局外门票、库存与结算不受管理员模式影响。
+const runPrice = label => G.admin ? '免费' : label;
 let hudT = 0;
 function buildBuildBar() {
-  const el = $('buildBar'); el.innerHTML = '';
+  const el = $('buildBar'); el.innerHTML = ''; el.dataset.adminPrices = String(!!G.admin);
   BUILD_KEYS.forEach(k => {
     const d = BUILD_DEFS[k];
     const c = document.createElement('button');
@@ -14,7 +16,7 @@ function buildBuildBar() {
     const dps1 = d.tower ? towerPanelDps(d.stat(1), { type: k }) : 0;
     // 紧凑卡片：图标 + 名称 + 价格一屏排下 2×8 全部建筑，属性/伤害类型移入悬停提示
     c.innerHTML = '<div class="ico">' + uiBuilding(k, null, d.icon) + '</div><div class="nm">' + d.name + '</div>' +
-      '<div class="pr"><span class="g">' + fmt(d.cost.gold) + '💰</span></div>' +
+      '<div class="pr"><span class="g">' + runPrice(fmt(d.cost.gold) + '💰') + '</span></div>' +
       '<div class="kb">' + d.key + '</div><div class="cnt"></div>';
     // 悬停提示里补上面板 DPS —— 建造栏太窄，塞不下更多数字
     let tip = d.name + '：' + d.desc + '（建造不消耗电力）';
@@ -63,9 +65,18 @@ function buildTechPanel() {
     });
   });
 }
+// This release has just one scheduled resident. Retain the original npc3
+// definition and payout only for runs that can display it (legacy roster or
+// earned badge). This is a presentation filter; no achievement is awarded here.
+const regularAchievements = ACHIEVEMENTS.filter(a => a.id !== 'npc3');
+function visibleAchievements() {
+  return G.ach?.npc3 || NPCGuardians.getRecruited().length >= 3 ? ACHIEVEMENTS : regularAchievements;
+}
 function buildAchPanel() {
   const el = $('achList'); el.innerHTML = '';
-  ACHIEVEMENTS.forEach(a => {
+  const visible = visibleAchievements();
+  el.dataset.count = String(visible.length);
+  visible.forEach(a => {
     const d = document.createElement('div');
     d.className = 'ach'; d.dataset.k = a.id;
     d.innerHTML = '<div class="aico">' + uiIcon(G.ach[a.id] ? 'trophy' : 'lock', G.ach[a.id] ? '🏆' : '🔒') + '</div>' +
@@ -109,8 +120,9 @@ function buyTech(k) {
   if (lv >= d.max) return;
   if (techLocked(k)) { SFX.err(); setTip('需要前置科技或更高波次：本波可升至 Lv.'+TechProgression.levelCap(d,G.wave,G.admin)); return; }
   const c = d.cost(lv);
-  if (G.souls < c) { SFX.err(); setTip('灵魂不足，需要 ' + c + '🔮'); return; }
-  G.souls -= c; G.waveSpentSouls += c; G.tech[k]++;
+  if (!G.admin && G.souls < c) { SFX.err(); setTip('灵魂不足，需要 ' + c + '🔮'); return; }
+  if (!G.admin) { G.souls -= c; G.waveSpentSouls += c; }
+  G.tech[k]++;
   SFX.up();
   G.buildings.forEach(b => {
     b.__sf = -1;
@@ -121,6 +133,10 @@ function buyTech(k) {
     const nh = doorMaxHp(d2.lv);
     d2.hp += nh - d2.maxHp; d2.maxHp = nh;
   });
+  if (k === 'fortress') {
+    const nh = bedMaxHp(G.bed.lv);
+    G.bed.hp += nh - G.bed.maxHp; G.bed.maxHp = nh;
+  }
   setTip(d.name + ' 提升至 Lv.' + G.tech[k], 3);
 }
 // HUD 数值脉冲：缓存上一帧数值，仅在「金币突增 / 灵魂增加 / 床·门掉血」时短暂切 class
@@ -136,11 +152,11 @@ function _hudFlash(id, cls) {
   clearTimeout(_hudFlashT[id]);
   _hudFlashT[id] = setTimeout(() => el.classList.remove(cls), 650);
 }
-function _hudPulseCheck() {
+function _hudPulseCheck(income) {
   const doorHp = G.doors.reduce((s, d) => s + d.hp, 0);
   const cur = { gold: G.gold, souls: G.souls, bedHp: G.bed.hp, doorHp: doorHp };
   if (_hudPrev) {
-    const surge = Math.max(50, totalGoldRate() * 0.5);
+    const surge = Math.max(50, income * 0.5);
     if (cur.gold - _hudPrev.gold >= surge) _hudFlash('hudGold', 'flash-gold');
     if (cur.souls > _hudPrev.souls) _hudFlash('hudSouls', 'flash-soul');
     if (cur.bedHp < _hudPrev.bedHp - 0.5) _hudFlash('hudBed', 'flash-red');
@@ -148,32 +164,37 @@ function _hudPulseCheck() {
   }
   _hudPrev = cur;
 }
+// Compare live DOM values, not game-state snapshots: rebuilding a panel or
+// switching a trial must still paint its first frame and accessibility labels.
+function hudField(el, key, value) { if (el[key] !== value) el[key] = value; }
+function hudText(el, value) { hudField(el, 'textContent', String(value)); }
 function updateHUD(dt) {
   hudT -= dt;
   if (hudT > 0) return;
   hudT = 0.08;
   updateDetail();
-  $('hudWave').textContent = G.wave;
-  $('hudGold').textContent = G.admin ? '∞' : fmt(G.gold);
-  $('hudRate').textContent = '+' + fmt1(totalGoldRate()) + '/s';
+  hudText($('hudWave'), G.wave);
+  hudText($('hudGold'), G.admin ? '∞' : fmt(G.gold));
+  const replay = G.resumeWave && G.state === 'build', income = totalGoldRate();
+  hudText($('hudRate'), replay ? '+0/s' : '+' + fmt1(income) + '/s');
   const net = powerNet();
-  $('hudPower').textContent = G.admin ? '∞' : fmt(G.power);
-  $('hudNet').textContent = (net > 0 ? '+' + fmt(net) + '/s' : '无发电机');
-  $('hudNet').className = 'net ' + (net > 0 ? 'ok' : 'bad');
-  $('hudPower').title = net > 0
+  hudText($('hudPower'), G.admin ? '∞' : fmt(G.power));
+  hudText($('hudNet'), replay ? '+0/s' : (net > 0 ? '+' + fmt(net) + '/s' : '无发电机'));
+  hudField($('hudNet'), 'className', 'net ' + (net > 0 ? 'ok' : 'bad'));
+  hudField($('hudPower'), 'title', replay ? '重开备战仅供布阵，开战后恢复产出' : net > 0
     ? '电量由发电机持续产出；局内摇奖也可一次性补充，只用于 Lv8 以上升级'
-    : '当前没有发电机，电量不会自动增长；局内摇奖可一次性补充电力';
-  $('hudSouls').textContent = G.admin ? '∞' : fmt(G.souls);
+    : '当前没有发电机，电量不会自动增长；局内摇奖可一次性补充电力');
+  hudText($('hudSouls'), G.admin ? '∞' : fmt(G.souls));
   const doorPct = Math.round(G.doors.reduce((s, d) => s + d.hp / d.maxHp, 0) / 3 * 100);
   const broken = G.doors.filter(d => d.broken).length;
-  $('hudDoor').textContent = doorPct + '%';
+  hudText($('hudDoor'), doorPct + '%');
   $('hudDoor').style.color = broken ? '#f87171' : doorPct < 40 ? '#fbbf24' : '#e6e2ff';
-  $('hudBroken').textContent = broken ? '破' + broken : '';
-  $('hudBed').textContent = Math.ceil(G.bed.hp);
-  $('hudGrow').textContent = G.grow + '/25';
-  $('hudEnemies').textContent = G.enemies.length + (G.spawnQueue.length + G.bossQueue.length);
-  $('hudTimer').textContent = G.state === 'build' ? Math.ceil(G.prepTimer) + 's' : '作战中';
-  $('hudTimer').className = G.state === 'build' ? 'prep' : 'fight';
+  hudText($('hudBroken'), broken ? '破' + broken : '');
+  hudText($('hudBed'), Math.ceil(G.bed.hp));
+  hudText($('hudGrow'), G.grow + '/25');
+  hudText($('hudEnemies'), G.enemies.length + (G.spawnQueue.length + G.bossQueue.length));
+  hudText($('hudTimer'), G.state === 'build' ? Math.ceil(G.prepTimer) + 's' : '作战中');
+  hudField($('hudTimer'), 'className', G.state === 'build' ? 'prep' : 'fight');
   updateWavePreview();
   const chEl = $('hudChallenge');
   if (chEl) {
@@ -202,21 +223,27 @@ function updateHUD(dt) {
   updateQuestHUD();   // 委托进度随 HUD 一起刷新（内部有签名缓存，不会每帧写 DOM）
   updateBossBar();    // BOSS 横幅（同样有签名缓存）
   $('btnSkip').style.display = G.state === 'build' ? '' : 'none';
+  const summon = $('btnSkip2');
+  if (summon && summon.disabled !== (G.state !== 'build')) summon.disabled = G.state !== 'build';
   if ($('questPanel') && $('questPanel').classList.contains('open')) renderQuestPanel();
   // 建造栏：角标（已建几座）+ 可负担/选中态一次遍历写完（原先每 80ms 遍历两遍）
   const cnt = {};
   G.buildings.forEach(b => { cnt[b.type] = (cnt[b.type] || 0) + 1; });
-  $('buildBar').querySelectorAll('.card').forEach(c => {
+  const bar = $('buildBar'), adminPrices = String(!!G.admin);
+  const pricesChanged = bar.dataset.adminPrices !== adminPrices;
+  if (pricesChanged) bar.dataset.adminPrices = adminPrices;
+  bar.querySelectorAll('.card').forEach(c => {
     const n = cnt[c.dataset.k] || 0;
     const el2 = c.querySelector('.cnt');
-    if (el2) { el2.textContent = n ? n : ''; el2.style.display = n ? 'block' : 'none'; }
+    if (el2) { hudText(el2, n || ''); el2.style.display = n ? 'block' : 'none'; }
     const d = BUILD_DEFS[c.dataset.k];
-    const ok = G.gold >= d.cost.gold;
+    if (pricesChanged) hudText(c.querySelector('.pr .g'), runPrice(fmt(d.cost.gold) + '💰'));
+    const ok = G.admin || G.gold >= d.cost.gold, active = c.dataset.k === selectedBuildKey;
     c.classList.toggle('no', !ok);
-    c.classList.toggle('ok', ok && c.dataset.k !== selectedBuildKey);
-    c.classList.toggle('okTower', ok && !!d.tower && c.dataset.k !== selectedBuildKey);
-    c.classList.toggle('sel', c.dataset.k === selectedBuildKey);
-    c.setAttribute('aria-pressed', String(c.dataset.k === selectedBuildKey));
+    c.classList.toggle('ok', ok && !active);
+    c.classList.toggle('okTower', ok && !!d.tower && !active);
+    c.classList.toggle('sel', active);
+    if (c.getAttribute('aria-pressed') !== String(active)) c.setAttribute('aria-pressed', String(active));
   });
   // HUD 底边备战倒计时进度条（越接近开战越红）
   const pg = $('hudProg');
@@ -228,16 +255,17 @@ function updateHUD(dt) {
       pg.firstElementChild.style.width = (p * 100).toFixed(1) + '%';
     } else pg.style.display = 'none';
   }
-  _hudPulseCheck();
+  _hudPulseCheck(income);
+  const trial = G.trialId && POSTGAME_TRIALS.find(t => t.id === G.trialId);
+  const sealed = !!(trial && trial.noSkills);
   $('skillBar').querySelectorAll('.skill').forEach(b => {
     const k = b.dataset.k, cd = G.skills[k], s = SKILL_DEFS[k];
-    const trial = G.trialId && POSTGAME_TRIALS.find(t => t.id === G.trialId);
-    const sealed = !!(trial && trial.noSkills);
     b.classList.toggle('sealed', sealed);
-    b.title = sealed ? s.name + '：本局受「封印之夜」限制，无法使用' : s.name + '：' + s.desc + '（冷却 ' + s.cd + 's）';
+    hudField(b, 'title', sealed ? s.name + '：本局受「封印之夜」限制，无法使用' : s.name + '：' + s.desc + '（冷却 ' + s.cd + 's）');
     b.classList.toggle('cool', cd > 0);
-    b.querySelector('.scd').style.height = (cd / s.cd * 100) + '%';
-    b.querySelector('.scd').textContent = cd > 0 ? Math.ceil(cd) : '';
+    const meter = b.querySelector('.scd');
+    meter.style.height = (cd / s.cd * 100) + '%';
+    hudText(meter, cd > 0 ? Math.ceil(cd) : '');
   });
   // 科技面板关着的时候不必每 80ms 刷整棵列表（打开后下一 tick 自然刷新）
   if ($('techPanel').classList.contains('open')) {
@@ -251,11 +279,13 @@ function updateHUD(dt) {
       r.classList.toggle('locked', locked);
       if (lv >= d.max) { btn.textContent = 'MAX'; btn.disabled = true; }
       else if (locked) { btn.textContent = '🔒'; btn.disabled = true; btn.title='需要前置科技或更高波次'; }
-      else { const c = d.cost(lv); btn.textContent = fmt(c) + '🔮'; btn.disabled = G.souls < c; }
+      else { const c = d.cost(lv); btn.textContent = G.admin ? '免费' : fmt(c) + '🔮'; btn.disabled = !G.admin && G.souls < c; }
     });
-    $('techSouls').textContent = fmt(G.souls);
+    $('techSouls').textContent = G.admin ? '∞' : fmt(G.souls);
   }
+  const visible = visibleAchievements();
   if ($('achPanel').classList.contains('open')) {
+    if ($('achList').dataset.count !== String(visible.length)) buildAchPanel();
     $('achList').querySelectorAll('.ach').forEach(d => {
       const got = !!G.ach[d.dataset.k];
       d.classList.toggle('got', got);
@@ -265,8 +295,10 @@ function updateHUD(dt) {
       }
     });
   }
-  const got = ACHIEVEMENTS.filter(a => G.ach[a.id]).length;
-  $('achCount').textContent = got + '/' + ACHIEVEMENTS.length;
+  const got = visible.filter(a => G.ach[a.id]).length;
+  const status = got + '/' + visible.length;
+  hudText($('achCount'), status);
+  hudText($('achCount2'), status);
   if ($('lotPanel').classList.contains('open')) updateLotteryHUD();
   if (typeof TouchControls !== 'undefined') TouchControls.update();
 }
@@ -293,8 +325,8 @@ function updateWavePreview() {
   const visible = G.state === 'build' && !G.over;
   box.style.display = visible ? 'block' : 'none';
   if (!visible) { _wavePreviewKey = ''; return; }
-  const wave = G.wave + 1;
-  const key = wave + '|' + G.state;
+  const wave = G.resumeWave ? G.wave : G.wave + 1;
+  const key = [wave, G.mode, !!G.resumeWave].join('|');
   if (key === _wavePreviewKey) return;
   _wavePreviewKey = key;
   const pool = typeof waveUnlocks === 'function' ? waveUnlocks(wave) : ['grunt'];
@@ -314,7 +346,13 @@ function updateWavePreview() {
     const boss = BOSS_DEFS[bossId] || BOSS_DEFS.final;
     bossMarkup = '<span class="forecast-boss">' + uiEnemy(bossId,boss.icon || '👁️') + ' BOSS · ' + boss.name + (bossCount > 1 ? ' ×' + bossCount : '') + '</span>';
   }
-  $('forecastTitle').textContent = '下一波 · 第 ' + wave + ' 波';
+  $('forecastTitle').textContent = (G.resumeWave ? '重开' : '下一波') + ' · 第 ' + wave + ' 波';
+  const note = box.querySelector('.forecast-head small');
+  if (note) note.textContent = G.resumeWave ? '仅布阵 · 暂停产出、恢复与冷却' : '情报预览';
+  for (const id of ['btnSkip', 'btnSkip2']) {
+    const button = $(id);
+    if (button) button.title = G.resumeWave ? '立即重开本波，不重复奖励金币' : '立刻开始下一波，剩余准备时间转化为金币';
+  }
   $('forecastEnemies').innerHTML = enemyMarkup + bossMarkup;
   const hints = Array.from(new Set(featured.map(enemyCounterHint).filter(Boolean))).slice(0, 2);
   if(bossCount && BossEncounters.defs[bossKeyForWave(wave)])hints.unshift(BossEncounters.defs[bossKeyForWave(wave)].hint);
@@ -352,6 +390,7 @@ function updateDetail(force) {
     '|' + (s.resN || 0) + '|' + (s.resDmg || 1) + '|' + (s.kills || 0) + '|' + (s.targetMode || targetModeOf(s).id) + '|' + (canAfford(upgradeCost(s.def, s.level)) ? 1 : 0) +
     '|' + JSON.stringify([st,dps,goldRate,powerRate,s.runes]);
   else return;
+  if (G.admin) sig += '|admin';
   if (!force && sig === detailSig) {
     const hpEl = $('dHpLine');
     if (hpEl) { const t = hpLine(); if (hpEl.innerHTML !== t) hpEl.innerHTML = t; }
@@ -368,9 +407,9 @@ function updateDetail(force) {
       '<div class="dst">金币产出 <b class="hl">' + fmt1(bedGoldEff()) + '</b>/秒' +
       (nx ? '　<span class="dup2">下一级 ' + fmt1(nx) + '/秒（x' + fmt1(nx / bedGoldEff()) + '）</span>' : '') + '</div>' +
       '<div class="dst" id="dHpLine">' + hpLine() + '</div>' +
-      '<div class="dnote">显示床铺在当前科技、事件、剧情和难度下的实际产出；不含矿机、银行利息与击杀奖励。Lv8 起升级产量 <b>x1.8</b>。</div>';
+      '<div class="dnote">显示床铺在当前科技、事件、委托和难度下的实际产出；不含矿机、银行利息与击杀奖励。Lv8 起升级产量 <b>x1.8</b>。</div>';
     act = G.bed.lv >= 50 ? '<span class="max">已至巅峰</span>'
-      : '<button id="dUp">升级 ' + fmt(c) + '💰</button><button id="dMax" class="maxup">⏫升满</button>';
+      : '<button id="dUp">升级 ' + runPrice(fmt(c) + '💰') + '</button><button id="dMax" class="maxup">⏫升满</button>';
   } else if (s.isDoor) {
     const d = s.door;
     const c = doorUpgradeCost(d.lv);
@@ -379,7 +418,7 @@ function updateDetail(force) {
       (d.lv < 50 ? '<div class="dup">下一级 → ' + NAME_POOL.door[d.lv] + '　生命 ' + Math.ceil(doorMaxHp(d.lv + 1)) + '</div>' : '') +
       '<div class="dnote">门被攻破后，该路敌人会冲进房间拆建筑。</div>';
     act = d.lv >= 50 ? '<span class="max">已至巅峰</span>'
-      : '<button id="dUp">⬆ 加固<i>' + fmt(c) + '💰</i></button><button id="dMax" class="maxup">⏫ 升满</button>';
+      : '<button id="dUp">⬆ 加固<i>' + runPrice(fmt(c) + '💰') + '</i></button><button id="dMax" class="maxup">⏫ 升满</button>';
   } else if (s.def) {
     const dtn = s.def.dmgType ? '<span class="dtn" style="color:' + DMG[s.def.dmgType].color + '">' + DMG[s.def.dmgType].icon + DMG[s.def.dmgType].name + '</span>' : '';
     html = '<div class="dhead"><span class="dico">' + uiBuilding(s.type,s.branch,s.def.icon) + '</span><b>' +
@@ -428,15 +467,15 @@ function updateDetail(force) {
       html += '<div class="runeon"><span class="ro empty2">未镶嵌符文（' + runeSlots() + ' 槽）按 G 打开背包</span></div>';
     }
     const c = upgradeCost(s.def, s.level);
-    const costTxt = fmt(c.gold) + '💰' + (c.power ? ' ' + fmt(c.power) + '⚡' : '');
+    const costTxt = runPrice(fmt(c.gold) + '💰' + (c.power ? ' ' + fmt(c.power) + '⚡' : ''));
     act = (s.level >= 50 ? '<span class="max">已至巅峰</span>'
       : '<button id="dUp">⬆ 升级<i>' + costTxt + '</i></button><button id="dMax" class="maxup">⏫ 升满</button>') +
-      '<button id="dSell" class="sell">出售 +' + fmt(s.invested * SELL_RATE) + '</button>';
+      '<button id="dSell" class="sell">' + (G.admin ? '拆除' : '出售 +' + fmt(s.invested * SELL_RATE)) + '</button>';
     if (!s.branch && s.def.branch && s.level >= BRANCH_AT) {
       const A = s.def.branch.a, B = s.def.branch.b;
       html += '<div class="brwrap"><div class="brt">可转职（二选一，转职后满血且属性提升）</div>' +
-        '<button type="button" class="bropt" id="brA"><b>' + uiBuilding(s.type,'a',A.icon) + ' ' + A.name + '</b><span>' + A.desc + '</span><em>' + A.cost.gold + '💰 ' + A.cost.soul + '🔮</em></button>' +
-        '<button type="button" class="bropt" id="brB"><b>' + uiBuilding(s.type,'b',B.icon) + ' ' + B.name + '</b><span>' + B.desc + '</span><em>' + B.cost.gold + '💰 ' + B.cost.soul + '🔮</em></button></div>';
+        '<button type="button" class="bropt" id="brA"><b>' + uiBuilding(s.type,'a',A.icon) + ' ' + A.name + '</b><span>' + A.desc + '</span><em>' + runPrice(A.cost.gold + '💰 ' + A.cost.soul + '🔮') + '</em></button>' +
+        '<button type="button" class="bropt" id="brB"><b>' + uiBuilding(s.type,'b',B.icon) + ' ' + B.name + '</b><span>' + B.desc + '</span><em>' + runPrice(B.cost.gold + '💰 ' + B.cost.soul + '🔮') + '</em></button></div>';
     }
   }
   const focusId = document.activeElement && el.contains(document.activeElement) ? document.activeElement.id : null;
@@ -473,9 +512,12 @@ function runReviewMarkup() {
     name: (BUILD_DEFS[type] && BUILD_DEFS[type].name) || type,
     icon: (BUILD_DEFS[type] && BUILD_DEFS[type].icon) || '🔧',
   })).sort((a, b) => b.damage - a.damage).slice(0, 3);
-  const vulnerable = pressure[0];
-  const hint = st.leaks
-    ? '第 ' + (vulnerable.i + 1) + ' 路出现破门。下局可优先在这一路补门、维修台或覆盖炮塔。'
+  // Highest damage does not imply a breach. Old saves may only have a total.
+  const vulnerable = pressure.find(x => leaks[x.i] > 0);
+  const hint = st.leaks > 0
+    ? (vulnerable
+      ? '第 ' + (vulnerable.i + 1) + ' 路出现破门。下局可优先在这一路补门、维修台或覆盖炮塔。'
+      : '本局出现破门，但没有记录具体路线。下局可在受压的铁门旁补一座维修台。')
     : (towers.length ? '防线未破。' + towers[0].name + ' 是本局主力，可围绕它的元素克制继续搭配。' : '尝试混搭不同元素炮塔，观察敌人的抗性与弱点。');
   const history = (META.runHistory || []).filter(run => runHistoryKey(run) === runHistoryKey({ diffKey: G.diffKey, mode: G.mode, experience: G.experience, trialId: G.trialId })).slice(0, 12);
   const historyWins = history.filter(run => run.won).length;
@@ -498,10 +540,20 @@ function runReviewMarkup() {
     '<p>' + hint + '</p></section>';
 }
 
+// 攻防不会因打开科技或存档抽屉而暂停。终局或退出时不能把旧面板和待确认操作留在新画面上。
+function closeBattlePanels() {
+  _closeOtherPanels(null);
+  if (typeof TouchControls !== 'undefined') TouchControls.closeSheet(false);
+  selected = null; selectedBuildKey = null; detailSig = '';
+  if ($('detail')) $('detail').style.display = 'none';
+  if ($('adminBar')) $('adminBar').style.display = 'none';
+}
 function showGameOver() {
+  closeBattlePanels();
   const o = $('overlay');
   const score = G.wave * 1200 + G.stats.kills * 12 + Math.floor(G.stats.goldTotal) + G.stats.bossKills * 500;
-  const got = ACHIEVEMENTS.filter(a => G.ach[a.id]).length;
+  const visible = visibleAchievements();
+  const got = visible.filter(a => G.ach[a.id]).length;
   const isEndless = G.mode === 'unlimited';
   const trial = G.trialId && POSTGAME_TRIALS.find(t => t.id === G.trialId);
   const title = trial ? '🌘 试炼暂时中断' : (isEndless ? '♾ 无尽模式结束' : '💀 你的美梦被打断了');
@@ -529,7 +581,7 @@ function showGameOver() {
     '<div><b>' + G.stats.build + '</b><span>建造数量</span></div>' +
     '<div><b>' + fmt(G.stats.dmg) + '</b><span>总伤害</span></div>' +
     '<div><b>' + G.buildings.filter(b => b.branch).length + '</b><span>转职次数</span></div>' +
-    '<div><b>' + got + '/' + ACHIEVEMENTS.length + '</b><span>成就</span></div>' +
+    '<div><b>' + got + '/' + visible.length + '</b><span>成就</span></div>' +
     '<div style="background:linear-gradient(135deg,rgba(251,191,36,.18),rgba(245,158,11,.1));border-color:rgba(251,191,36,.5);grid-column:span 3"><b style="font-size:36px;color:#fde68a;text-shadow:0 0 30px rgba(253,230,138,.6)">' + score + '</b><span>综合得分</span></div>' +
     '</div>' + runReviewMarkup() +
     '<div class="metabar"><span class="mg">💰 +' + (G.lastReward || 0) + '</span><span class="ms">本局获得金币 — 可在主菜单抽奖</span></div>' +
@@ -538,6 +590,8 @@ function showGameOver() {
     '</div>';
   $('toMenu').onclick = () => showMenu();
   if (trial && $('retryTrial')) $('retryTrial').onclick = () => {
+    // 可能直接从首页读档，菜单默认值未必是刚刚结束的难度或剧情模式。
+    menuExperience = G.experience; menuDiff = G.diffKey; menuMode = G.mode;
     if (!startRun(trial.id)) {
       const note = o.querySelector('.tipend');
       if (note) note.textContent = '当前难度入场金币不足；返回主界面抽奖或完成一局后再来重试。';
@@ -545,26 +599,28 @@ function showGameOver() {
   };
 }
 function showVictory() {
+  closeBattlePanels();
   if (!StoryFlow.endingEligible()) { showCombatVictory(); return; }
   const o = $('overlay');
   const score = G.wave * 1500 + G.stats.kills * 15 + Math.floor(G.stats.goldTotal) + G.stats.bossKills * 800 + 20000;
-  const got = ACHIEVEMENTS.filter(a => G.ach[a.id]).length;
+  const visible = visibleAchievements();
+  const got = visible.filter(a => G.ach[a.id]).length;
   const replyPrefix = '__story_ending_reply__:';
   const replyNote = (G.fate && Array.isArray(G.fate.notes) ? G.fate.notes : [])
     .slice().reverse().find(note => typeof note === 'string' && note.indexOf(replyPrefix) === 0);
-  const endingReply = replyNote ? replyNote.slice(replyPrefix.length) : '';
+  const endingReply = StoryFlow.answerAt(60)?.endingReply || (replyNote ? replyNote.slice(replyPrefix.length) : '');
   const routePrefix = '__story_route__:';
   const routeNote = (G.fate && Array.isArray(G.fate.notes) ? G.fate.notes : [])
     .slice().reverse().find(note => typeof note === 'string' && note.indexOf(routePrefix) === 0);
-  const storyRoute = routeNote ? routeNote.slice(routePrefix.length) : '';
+  const storyRoute = StoryFlow.answerAt(55)?.storyRoute || (routeNote ? routeNote.slice(routePrefix.length) : '');
   const trial = G.trialId && POSTGAME_TRIALS.find(t => t.id === G.trialId);
-  const endingVideoSlot = !trial && typeof STORY_VIDEO_SLOTS !== 'undefined' ? STORY_VIDEO_SLOTS.rain_after : null;
+  const endingVideoSlot = !trial && StoryFlow.allowed() && typeof STORY_VIDEO_SLOTS !== 'undefined' ? STORY_VIDEO_SLOTS.rain_after : null;
   const endingVideoMarkup = endingVideoSlot && endingVideoSlot.video
     ? '<div class="story-media ending-story-media" id="endingStoryMedia" style="display:block;width:min(100%,560px);height:auto;aspect-ratio:16/9;margin:12px auto 18px"></div>'
     : '';
   if (typeof Music !== 'undefined') Music.play(endingReply === 'gratitude' ? 'warm' : 'morning');
   const ending = STORY_ENDINGS.find(item => item.route === storyRoute && item.reply === endingReply);
-  const epilogue = ending ? ending.text : '你听完了留言。外面雨停了，床头灯还亮着。醒来以后，你不用从头再等一次。';
+  const epilogue = ending ? ending.text : '外面雨停了，床头灯还亮着。门外的人歇了脚步，等你一起去吃早饭。';
   if (!trial && ending && META.endingIds.indexOf(ending.id) < 0) {
     META.endingIds.push(ending.id);
     saveMeta();
@@ -572,7 +628,7 @@ function showVictory() {
   o.style.display = 'flex';
   o.innerHTML = '<div class="panel win">' +
     '<h1 style="font-size:52px;background:linear-gradient(135deg,#ffd166,#fbbf24,#f59e0b);-webkit-background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 35px rgba(251,191,36,.7))">' + (trial ? '🌌 试炼完成' : '👑 通关成功') + '</h1>' +
-    '<div class="sub" style="font-size:18px;color:#fbbf24;margin-bottom:14px;text-shadow:0 0 10px rgba(251,191,36,.4)">' + (trial ? '你完成了「' + trial.name + '」，这段梦境留下了新的记录。' : '你听完那段留言，守住了回家的路') + '</div>' +
+    '<div class="sub" style="font-size:18px;color:#fbbf24;margin-bottom:14px;text-shadow:0 0 10px rgba(251,191,36,.4)">' + (trial ? '你完成了「' + trial.name + '」，这段梦境留下了新的记录。' : '门外是雨后的清晨，窗台上有四只杯子') + '</div>' +
     endingVideoMarkup +
     (ending && !trial ? '<div style="color:#fbbf24;font-size:11px;letter-spacing:2px;margin:-5px 0 8px">结局档案 · ' + ending.title + '</div>' : '') +
     '<div style="max-width:640px;margin:0 auto 18px;padding:12px 18px;border-left:2px solid rgba(251,191,36,.55);border-radius:8px;background:rgba(251,191,36,.07);color:#fef3c7;font-size:15px;line-height:1.7">' + epilogue + '</div>' +
@@ -584,7 +640,7 @@ function showVictory() {
     '<div><b>' + G.stats.build + '</b><span>建造数量</span></div>' +
     '<div><b>' + fmt(G.stats.dmg) + '</b><span>总伤害</span></div>' +
     '<div><b>' + G.bed.lv + '</b><span>床铺等级</span></div>' +
-    '<div><b>' + got + '/' + ACHIEVEMENTS.length + '</b><span>成就</span></div>' +
+    '<div><b>' + got + '/' + visible.length + '</b><span>成就</span></div>' +
     '<div style="background:linear-gradient(135deg,rgba(74,222,128,.18),rgba(34,197,94,.1));border-color:rgba(74,222,128,.5);grid-column:span 3"><b style="font-size:38px;color:#86efac;text-shadow:0 0 30px rgba(134,239,172,.6)">' + score + '</b><span>综合得分</span></div>' +
     '</div>' + runReviewMarkup() +
     '<div class="metabar"><span class="mg">💰 +' + (G.lastReward || 0) + '</span><span class="ms">本局获得金币 — 可在主菜单抽奖</span></div>' +
@@ -618,6 +674,8 @@ function updateRunePanel() {
   }
   $('runeCount').textContent = G.runeBag.length + '/40';
   $('runeSlotsInfo').textContent = '每座建筑 ' + runeSlots() + ' 个槽位（符文宗师可增加）';
+  const socketTarget = selected?.def && G.buildings.includes(selected) ? selected : null;
+  const socketIndex = socketTarget ? Array.from({ length: runeSlots() }, (_, i) => i).find(i => !socketTarget.runes?.[i]) : undefined;
   let h = '';
   if (!G.runeBag.length) h = '<div class="empty">背包里还没有符文。击杀梦魇有几率掉落，波次越高掉率越高。</div>';
   G.runeBag.forEach(r => {
@@ -626,12 +684,20 @@ function updateRunePanel() {
       '<div class="rhead"><b style="color:' + q.color + '">' + r.name + (r.lv ? ' +' + r.lv : '') + '</b>' +
       '<span class="rq" style="background:' + q.color + '22;color:' + q.color + '">' + q.name + '</span></div>' +
       '<div class="raff">' + runeAffixText(r) + '</div>' +
-      '<div class="ract"><button class="rb" data-up="' + r.id + '">强化 ' + runeUpCost(r) + '🔮</button>' +
+      '<div class="ract"><button type="button" class="rb" data-socket="' + r.id + '"' +
+        (socketIndex===undefined ? ' disabled' : '') + '>镶嵌</button>' +
+      '<button class="rb" data-up="' + r.id + '">强化 ' + runPrice(runeUpCost(r) + '🔮') + '</button>' +
       '<button class="rb sal" data-sal="' + r.id + '">分解 +' + runeSalvage(r) + '🔮</button></div></div>';
   });
   el.innerHTML = h;
   el.querySelectorAll('[data-up]').forEach(b => b.onclick = () => { upgradeRune(G.runeBag.find(r => r.id === b.dataset.up)); updateRunePanel(); updateDetail(true); });
   el.querySelectorAll('[data-sal]').forEach(b => b.onclick = () => { Cmd.salvage(b.dataset.sal); updateRunePanel(); updateDetail(true); });
+  el.querySelectorAll('[data-socket]').forEach(btn => btn.onclick = () => {
+    if (socketTarget !== selected || !socketTarget || !G.buildings.includes(socketTarget) || socketIndex === undefined || socketTarget.runes?.[socketIndex]) return;
+    if (!Cmd.socket(socketTarget, btn.dataset.socket, socketIndex)) return;
+    updateRunePanel(); updateDetail(true);
+    $('runeSlots').querySelector('[data-sus="' + socketIndex + '"]')?.focus({ preventScroll:true });
+  });
   const slotEl = $('runeSlots');
   if (slotEl) {
     const b = (selected && selected.def) ? selected : null;
@@ -645,10 +711,10 @@ function updateRunePanel() {
           const q = qualityOf(r.q);
           sh += '<div class="slot filled" style="border-color:' + q.color + '"><b style="color:' + q.color + '">' + r.name + (r.lv ? ' +' + r.lv : '') + '</b>' +
             '<span class="raff2">' + runeAffixText(r) + '</span>' +
-            '<div class="sact"><button class="rb" data-su="' + i + '">强化 ' + runeUpCost(r) + '🔮</button>' +
+            '<div class="sact"><button class="rb" data-su="' + i + '">强化 ' + runPrice(runeUpCost(r) + '🔮') + '</button>' +
             '<button class="rb sal" data-sus="' + i + '">卸下</button></div></div>';
         } else {
-          sh += '<div class="slot"><span class="plus">＋ 空槽位</span><span class="hint2">点击背包符文镶嵌</span></div>';
+          sh += '<div class="slot"><span class="plus">＋ 空槽位</span><span class="hint2">使用背包符文的「镶嵌」按钮</span></div>';
         }
       }
       sh += '</div>';
@@ -669,9 +735,14 @@ function updateRunePanel() {
 /** 面板互斥：收起除 id 之外的全部面板（tech/ach/help/lot 走 .open，quest/rune/save 另有内联 display） */
 function _closeOtherPanels(id) {
   if (typeof WatchUI !== 'undefined') WatchUI.close();
+  // 信物属于委托面板，换页、再按 L 或点手机遮罩时一起收起，不能盖住下一个面板。
+  closeQuestItem(false);
   ['techPanel', 'achPanel', 'helpPanel', 'lotPanel'].forEach(p => { if (p !== id && $(p)) $(p).classList.remove('open'); });
   ['questPanel', 'runePanel', 'savePanel'].forEach(p => {
-    if (p !== id && $(p)) { $(p).classList.remove('open'); $(p).style.display = 'none'; }
+    if (p !== id && $(p)) {
+      if (p === 'savePanel') closeSavePanel();
+      else { $(p).classList.remove('open'); $(p).style.display = 'none'; }
+    }
   });
 }
 function togglePanel(id) {
@@ -688,12 +759,17 @@ function togglePanel(id) {
     const open = el.classList.contains('open');
     el.style.display = open ? '' : 'none';
     if (open) { renderSavePanel(); if (typeof SFX !== 'undefined' && SFX.coin) SFX.coin(); }
+    else cancelSaveConfirmation();
     return;
   }
   if (id === 'questPanel') {
     const open = el.classList.contains('open');
     el.style.display = open ? '' : 'none';
-    if (open) { renderQuestPanel(true); if (typeof SFX !== 'undefined' && SFX.coin) SFX.coin(); }
+    if (open) {
+      renderQuestPanel(true);
+      el.querySelector('button')?.focus?.({preventScroll:true});
+      if (typeof SFX !== 'undefined' && SFX.coin) SFX.coin();
+    }
     return;
   }
   if (id === 'runePanel') {
@@ -727,11 +803,16 @@ function updateLotteryHUD() {
   const pe = 1 - G.lot.ep / LOTTERY.pityEpic, pl = 1 - G.lot.lg / LOTTERY.pityLegend;
   $('lotBarE').style.width = Math.min(100, pe * 100) + '%';
   $('lotBarL').style.width = Math.min(100, pl * 100) + '%';
-  $('btnDraw1').disabled = G.gold < LOTTERY.cost;
-  $('btnDraw10').disabled = G.gold < LOTTERY.tenCost;
-  $('btnDrawS').disabled = G.souls < LOTTERY.soulCost;
-  $('lotGold').textContent = fmt(G.gold);
-  $('lotSoul').textContent = fmt(G.souls);
+  const drawPrice = (id, cost, balance, icon) => {
+    const button = $(id);
+    hudField(button, 'disabled', !G.admin && balance < cost);
+    hudText(button.querySelector('span'), runPrice(cost + icon));
+  };
+  drawPrice('btnDraw1', LOTTERY.cost, G.gold, '💰');
+  drawPrice('btnDraw10', LOTTERY.tenCost, G.gold, '💰');
+  drawPrice('btnDrawS', LOTTERY.soulCost, G.souls, '🔮');
+  hudText($('lotGold'), G.admin ? '∞' : fmt(G.gold));
+  hudText($('lotSoul'), G.admin ? '∞' : fmt(G.souls));
 }
 function showDrawResult(results) {
   const el = $('lotResult');
@@ -829,7 +910,9 @@ function syncAccessibilityUI() {
   if($('gameGraphicsQuality'))$('gameGraphicsQuality').value=Graphics.level;
 }
 function showMenu() {
-  if (typeof WatchUI !== 'undefined') WatchUI.close();
+  if (G?.over && currentStory) resetStoryPresentation(false);
+  setSaveSession(null);
+  closeBattlePanels();
   ensureMenuDOM();
   setMenuStartFeedback('', false);
   $('startPanel').style.display = '';
@@ -838,26 +921,19 @@ function showMenu() {
   if ($('trialPanel')) $('trialPanel').style.display = 'none';
   if ($('endingsPanel')) $('endingsPanel').style.display = 'none';
   $('overlay').style.display = 'flex';
-  if ($('adminBar')) $('adminBar').style.display = 'none';
   paused = true;
   if (typeof Music !== 'undefined') Music.play('shadow');
   updateMenu();
 }
-function updateMenu() {
-  const mg = $('metaGold'); if (mg) mg.textContent = META.gold;
-  const bw = $('bestWave'); if (bw) bw.textContent = Math.max(META.best || 0, +Store.get('tangping_best', 0) || 0);
+function syncContinueFromStorage() {
   LAST_SAVE = loadSave();
   const continueButton = $('btnContinue');
   const continueMeta = $('continueMeta');
   const saveInfo = $('saveInfo');
-  const trialButton = $('btnTrials');
-  if (trialButton) trialButton.style.display = String(Store.get('tangping_cleared', '0')) === '1' ? '' : 'none';
-  const endingsButton = $('btnEndings');
-  if (endingsButton) endingsButton.style.display = META.endingIds.length ? '' : 'none';
   // 存档快照的波次在 run 段里（旧写法读顶层 wave 恒为 undefined，继续按钮永远不显示）
   const saveRun = (LAST_SAVE && LAST_SAVE.run) || null;
   const saveBuildings = (LAST_SAVE && LAST_SAVE.buildings) || [];
-  const hasSave = !!(saveRun && saveRun.wave > 0);
+  const hasSave = !!(saveRun && Number.isInteger(saveRun.wave) && saveRun.wave >= 0 && ['build','wave'].includes(saveRun.state));
   if (continueButton) {
     continueButton.style.display = hasSave ? '' : 'none';
     continueButton.setAttribute('aria-label', hasSave ? '继续第 ' + saveRun.wave + ' 波' : '没有可继续的存档');
@@ -866,6 +942,15 @@ function updateMenu() {
   if (saveInfo) saveInfo.textContent = hasSave
     ? '自动记录 · 第 ' + saveRun.wave + ' 波 · ' + saveBuildings.length + ' 座建筑'
     : '尚无继续记录 · 新游戏会自动保存';
+}
+function updateMenu() {
+  const mg = $('metaGold'); if (mg) mg.textContent = META.gold;
+  const bw = $('bestWave'); if (bw) bw.textContent = Math.max(META.best || 0, +Store.get('tangping_best', 0) || 0);
+  syncContinueFromStorage();
+  const trialButton = $('btnTrials');
+  if (trialButton) trialButton.style.display = String(Store.get('tangping_cleared', '0')) === '1' ? '' : 'none';
+  const endingsButton = $('btnEndings');
+  if (endingsButton) endingsButton.style.display = META.endingIds.length ? '' : 'none';
   const dc = $('diffCards');
   if (dc) {
     dc.innerHTML = DIFF_KEYS.map(k => {
@@ -935,53 +1020,98 @@ const FIRST_RUN_STEPS = [
   { title: '升级后选择专精', text: '炮塔达到 Lv' + BRANCH_AT + ' 后，可在详情面板选择一条专精路线。升级门、床和建筑也能提升防线的持续能力。', tip: '专精会改变炮塔特性，按你当前最难处理的敌人来选。' },
   { title: '准备时间里安排下一步', text: '备战倒计时结束后敌人来袭。你可以按空格提前开波，获得剩余时间折算的金币；P 键或暂停按钮可以停下模拟。', tip: '现在引导结束，游戏会继续运行。想重看时，在「帮助」面板点“重看新手引导”。' },
 ];
-let _firstRunStep = 0;
+let _firstRunStep = 0, _firstRunSession = null;
 function renderFirstRunTutorial() {
-  const step = FIRST_RUN_STEPS[_firstRunStep];
-  if (!step) return;
-  $('tutorialCount').textContent = String(_firstRunStep + 1).padStart(2, '0') + ' / ' + String(FIRST_RUN_STEPS.length).padStart(2, '0');
-  $('tutorialTitle').textContent = step.title;
-  $('tutorialText').textContent = step.text;
-  $('tutorialTip').textContent = step.tip;
-  $('tutorialPrev').style.visibility = _firstRunStep ? 'visible' : 'hidden';
-  $('tutorialNext').textContent = _firstRunStep === FIRST_RUN_STEPS.length - 1 ? '开始布防' : '继续';
+  const session = _firstRunSession;
+  if (!session) return;
+  const el = $('tutorialOverlay'), entry = session.entry, ask = _firstRunStep < 0;
+  const step = FIRST_RUN_STEPS[_firstRunStep], last = _firstRunStep === FIRST_RUN_STEPS.length - 1;
+  el.dataset.phase = ask ? 'ask' : 'guide';
+  $('tutorialKicker').textContent = ask ? '入梦之前' : '值夜手册';
+  $('tutorialCancel').hidden = !entry;
+  $('tutorialCount').hidden = ask;
+  $('tutorialCount').textContent = ask ? '' : String(_firstRunStep + 1).padStart(2, '0') + ' / ' + String(FIRST_RUN_STEPS.length).padStart(2, '0');
+  $('tutorialTitle').textContent = ask ? '需要新手引导吗？' : step.title;
+  $('tutorialText').textContent = ask ? '用 5 步认识三路防线、资源和升级。也可以直接开局，之后在「帮助」里重看。' : step.text;
+  $('tutorialTip').textContent = ask
+    ? [entry.experience === 'combat' ? '纯战斗模式' : '剧情模式', entry.d.name, entry.trial?.name || MODES[entry.mode].name,
+        entry.cost ? '入场消耗 ' + entry.cost + ' 金币' : '免费入场'].join(' · ') +
+      '。点“返回”可取消开局，不扣金币、不消耗道具。'
+    : last ? (entry ? '点“开始布防”进入备战。以后可在「帮助」里重看。' : '关闭后回到「帮助」，保留原来的暂停状态。') : step.tip;
+  $('tutorialPrev').hidden = ask;
+  $('tutorialPrev').style.visibility = _firstRunStep > 0 ? 'visible' : 'hidden';
+  $('tutorialSkip').textContent = !entry ? '结束重看' : ask ? '跳过引导' : '直接开局';
+  $('tutorialNext').textContent = ask ? '开始引导' : !last ? '继续' : entry ? '开始布防' : '返回帮助';
+  el.querySelector('.tutorial-card').scrollTop = 0;
+  if (document.activeElement === $('tutorialPrev') && !_firstRunStep) $('tutorialNext').focus();
 }
-function openFirstRunTutorial(force) {
-  if (!force && Store.get('tangping_tutorial_v1', '') === '1') return false;
+// A new run stays uncommitted until the player chooses to start. The Help
+// replay has no entry ticket and can only restore the existing run's pause.
+function openFirstRunTutorial(entry, origin) {
   const el = $('tutorialOverlay');
-  if (!el) return false;
-  _firstRunStep = 0;
-  renderFirstRunTutorial();
-  el.style.display = 'flex';
+  if (!el || _firstRunSession || el.style.display === 'flex') return false;
+  if (!entry && ($('storyDialog')?.dataset.inputLocked === 'true' || G?.over)) return false;
+  const focus = origin || document.activeElement;
+  _firstRunSession = { game: G, paused, focus, entry };
+  _firstRunStep = entry ? -1 : 0;
+  if (entry) {
+    $('overlay').inert = true;
+    if ($('phoneMenuActions')) $('phoneMenuActions').inert = true;
+  }
   paused = true;
   $('btnPause').textContent = '▶';
-  $('tutorialNext').focus();
+  renderFirstRunTutorial();
+  el.style.display = 'flex';
+  $('tutorialNext').focus({ preventScroll: true });
   return true;
 }
-function closeFirstRunTutorial() {
+function closeFirstRunTutorial(commit = false) {
+  const session = _firstRunSession;
+  if (!session) return;
+  _firstRunSession = null;
   const el = $('tutorialOverlay');
-  if (el) el.style.display = 'none';
-  Store.set('tangping_tutorial_v1', '1');
-  if (G && !G.over && $('overlay').style.display !== 'flex') {
-    paused = false;
-    $('btnPause').textContent = '⏸';
+  el.style.display = 'none';
+  delete el.dataset.phase;
+  if (session.entry) {
+    $('overlay').inert = false;
+    if ($('phoneMenuActions')) $('phoneMenuActions').inert = false;
   }
+  if (session.game !== G) return;
+  paused = session.paused;
+  $('btnPause').textContent = paused ? '▶' : '⏸';
+  if (commit && session.entry && $('overlay').style.display === 'flex' && startRun(session.entry.trial?.id, session.entry)) return;
+  // A delayed scene can arrive while reviewing Help. Hand the original pause
+  // to its own text/film now, never run combat underneath an unanswered scene.
+  if (!session.entry && !G.over) {
+    if (!currentStory && storyQueue.length) { _processStoryQueue(); return; }
+    if ($('storyDialog')?.dataset.inputLocked === 'true') {
+      _pauseForStory();
+      $('storyText')?.focus({ preventScroll: true });
+      return;
+    }
+  }
+  if (session.focus?.isConnected && session.focus.getClientRects().length) session.focus.focus({ preventScroll: true });
 }
 
 function wireMenu() {
   if (!$('btnStart')) return;
-  $('btnStart').onclick = () => startRun();
+  $('btnStart').onclick = () => requestNewRun(runEntry(),
+    typeof TouchControls !== 'undefined' && TouchControls.active() ? $('phoneMenuStart') : $('btnStart'));
+  if ($('btnDrill')) $('btnDrill').onclick = () => LanternTable.open();
   if ($('btnTrials')) $('btnTrials').onclick = () => showTrialPanel();
   if ($('btnEndings')) $('btnEndings').onclick = () => showEndingArchive();
   if ($('btnSaveMgr')) $('btnSaveMgr').onclick = () => showSavePanel();
   if ($('btnContinue')) $('btnContinue').onclick = () => {
-    LAST_SAVE = loadSave();
+    if (_firstRunSession || $('overlay').style.display !== 'flex') return;
+    syncContinueFromStorage();
     if (!LAST_SAVE) return;
     SFX.init(); Music.unlock(); Music.play('game'); $('overlay').style.display = 'none';
-    newGame(LAST_SAVE); Music.play(Music.trackForWave(G.wave)); paused = false; $('btnPause').textContent = '⏸';
+    newGame(LAST_SAVE); setSaveSession(G); syncStoryPlaybackUI(); Music.play(Music.trackForWave(G.wave)); paused = false; $('btnPause').textContent = '⏸';
+    if ($('adminBar')) $('adminBar').style.display = G.admin ? 'flex' : 'none';
+    if (G.admin && $('adWave')) $('adWave').value = Math.max(1, Math.min(999, G.wave));
     const restartingWave = !!(LAST_SAVE.run && (LAST_SAVE.run.state === 'wave' || LAST_SAVE.run.resumeWave));
-    setTip(restartingWave
-      ? '已恢复第 ' + G.wave + ' 波：短暂备战后从本波开头重新开始。'
+    setTip(G.recoveredFinal ? '旧档在终局结算前中断，已按波初记录重开第 ' + G.wave + ' 波。' : restartingWave
+      ? '重开第 ' + G.wave + ' 波：可先布阵，开战后恢复产出和冷却。提前开战不重复发金币。'
       : '欢迎回到梦境，第 ' + G.wave + ' 波即将继续…', 5);
   };
   $('btnGacha').onclick = () => openGacha();
@@ -1018,19 +1148,22 @@ function wireMenu() {
   if ($('trialReturn')) $('trialReturn').onclick = () => { setMenuStartFeedback('', true); $('trialPanel').style.display = 'none'; $('startPanel').style.display = ''; };
   if ($('trialStart')) $('trialStart').onclick = () => {
     if (!selectedTrial) { setMenuStartFeedback('先选择一项梦境试炼。', true); return; }
-    menuMode = 'limited';
-    const id = selectedTrial;
-    if (startRun(id)) $('trialPanel').style.display = 'none';
+    requestNewRun(runEntry(selectedTrial), $('trialStart'));
   };
-  if ($('tutorialNext')) $('tutorialNext').onclick = () => {
+  if ($('tutorialNext')) $('tutorialNext').onclick = ev => {
+    if (!_firstRunSession) return;
+    // The question and the first page share a primary button. Don't let a
+    // mouse double-click skip that first page; sequential phone taps still work.
+    if (_firstRunSession.entry && !_firstRunStep && ev?.pointerType === 'mouse' && ev.detail === 2) return;
     if (_firstRunStep < FIRST_RUN_STEPS.length - 1) { _firstRunStep++; renderFirstRunTutorial(); }
-    else closeFirstRunTutorial();
+    else closeFirstRunTutorial(true);
   };
   if ($('tutorialPrev')) $('tutorialPrev').onclick = () => {
-    if (_firstRunStep > 0) { _firstRunStep--; renderFirstRunTutorial(); }
+    if (_firstRunSession && _firstRunStep > 0) { _firstRunStep--; renderFirstRunTutorial(); }
   };
-  if ($('tutorialSkip')) $('tutorialSkip').onclick = () => closeFirstRunTutorial();
-  if ($('btnReplayTutorial')) $('btnReplayTutorial').onclick = () => openFirstRunTutorial(true);
+  if ($('tutorialCancel')) $('tutorialCancel').onclick = () => closeFirstRunTutorial();
+  if ($('tutorialSkip')) $('tutorialSkip').onclick = () => closeFirstRunTutorial(true);
+  if ($('btnReplayTutorial')) $('btnReplayTutorial').onclick = () => openFirstRunTutorial(null, $('btnReplayTutorial'));
   const setW = v => { const el = $('adWave'); if (el) el.value = Math.max(1, Math.min(999, v | 0)); };
   if ($('adM5')) $('adM5').onclick = () => setW((+$('adWave').value || 1) - 5);
   if ($('adP5')) $('adP5').onclick = () => setW((+$('adWave').value || 1) + 5);
@@ -1088,44 +1221,57 @@ function showTrialPanel() {
   $('trialStart').textContent = '选择试炼后开始';
 }
 
-function startRun(trialId) {
-  if (startRun._busy) return false;   // 防连点：双击会重复扣入场金币
+// Preview and commit use the same selection. Never debit a fee, consume an
+// equipped item, replace the autosave or run the clock to show the guide.
+function runEntry(trialId, selection = { diffKey: menuDiff, mode: menuMode, experience: menuExperience }) {
+  const trial = trialId && POSTGAME_TRIALS.find(t => t.id === trialId);
+  const trialAdminFallback = !!trial && !!DIFFS[selection.diffKey]?.admin;
+  const diffKey = trialAdminFallback ? 'normal' : selection.diffKey;
+  const d = DIFFS[diffKey] || DIFFS.normal;
+  const freeAdm = d.admin && (META.equipped || []).includes('freeAdmin');
+  return { trial, trialAdminFallback, diffKey, d, mode: trial ? 'limited' : selection.mode,
+    experience: selection.experience, cost: freeAdm ? 0 : d.cost };
+}
+function canEnterRun({ d, trial, cost }) {
+  setMenuStartFeedback('', !!trial);
+  if (META.gold >= cost) return true;
+  const message = '金币不足：' + d.name + ' 难度需要 ' + cost + ' 金币。去抽奖或完成其他难度来积攒金币。';
+  SFX.err(); setTip(message, 5); setMenuStartFeedback(message, !!trial);
+  const note = $('overlay').querySelector('.tipend');
+  if (note) note.textContent = message;
+  return false;
+}
+function requestNewRun(entry, origin) {
+  if (_firstRunSession || $('overlay').style.display !== 'flex' || !canEnterRun(entry)) return;
+  openFirstRunTutorial(entry, origin);
+}
+function startRun(trialId, entry = runEntry(trialId)) {
+  // A real result (or the administrator's Exit) can return within 600 ms.
+  if (_firstRunSession || (startRun._busy && !G?.over) || !canEnterRun(entry)) return false;
   startRun._busy = true;
   clearTimeout(startRun._busyTimer);
   startRun._busyTimer = setTimeout(() => { startRun._busy = false; startRun._busyTimer = null; }, 600);
-  const trial = trialId && POSTGAME_TRIALS.find(t => t.id === trialId);
-  setMenuStartFeedback('', !!trial);
-  const selectedDiff = DIFFS[menuDiff] || DIFFS.normal;
-  const trialAdminFallback = !!trial && !!selectedDiff.admin;
-  if (trialAdminFallback) menuDiff = 'normal';
-  const d = DIFFS[menuDiff] || DIFFS.normal;
-  const freeAdm = d.admin && (META.equipped || []).indexOf('freeAdmin') >= 0;
-  const cost = (d.cost > 0 && !freeAdm) ? d.cost : 0;
-  if (META.gold < cost) {
-    // 失败路径立即解锁防抖：否则 600ms 内的重试会被静默吞掉，玩家以为按钮失灵
-    clearTimeout(startRun._busyTimer);
-    startRun._busyTimer = null; startRun._busy = false;
-    const message = '金币不足：' + d.name + ' 难度需要 ' + d.cost + ' 金币。去抽奖或完成其他难度来积攒金币。';
-    SFX.err(); setTip(message, 5); setMenuStartFeedback(message, !!trial);
-    return false;
-  }
+  const { trial, trialAdminFallback, d, cost } = entry;
+  menuDiff = entry.diffKey; menuMode = entry.mode; menuExperience = entry.experience;
+  if (trial && $('trialPanel')) $('trialPanel').style.display = 'none';
   META.gold -= cost; saveMeta();
   SFX.init();
   Music.unlock(); Music.play('game');
   $('overlay').style.display = 'none';
   SaveSystem.remove(0);
   newGame();
+  setSaveSession(G);
   G.diffKey = menuDiff; G.admin = !!d.admin;
   G.experience = menuExperience;
   syncStoryPlaybackUI();
   G.mode = trial ? 'limited' : menuMode; G.rebuilds = 0; G.trialId = trial ? trial.id : null;
   applyEquippedPrizes({ trial: !!trial });
   if (trial) {
-    G.doors.forEach(door => { door.maxHp *= trial.doorHpMul; door.hp = door.maxHp; });
-    G.bed.maxHp *= trial.bedHpMul || 1;
+    G.doors.forEach(door => { door.maxHp = doorMaxHp(door.lv); door.hp = door.maxHp; });
+    G.bed.maxHp = bedMaxHp(G.bed.lv);
     G.bed.hp = G.bed.maxHp;
   }
-  G.prepTimer = G.prepTimer * d.prepMul * ((G.prize && G.prize.prep) || 1) * (trial ? trial.prepMul : 1);
+  G.prepTimer = preparationSeconds(G.prepTimer);
   G.prepTotal = G.prepTimer;
   paused = false; $('btnPause').textContent = '⏸';
   if ($('adminBar')) $('adminBar').style.display = G.admin ? 'flex' : 'none';
@@ -1133,7 +1279,6 @@ function startRun(trialId) {
   setTip((trial ? '试炼【' + trial.name + '】· ' : '') + (trialAdminFallback ? '试炼不支持管理员难度，已切换为普通；' : '') + '难度【' + d.name + '】· ' + MODES[G.mode].name +
     (d.admin ? ' — 资源无限、血量无限，顶部可自由跳波' : '') +
     (menuMode === 'unlimited' ? ' — 本局永不结束' : ''), 6);
-  if (G.experience !== 'combat') openFirstRunTutorial(false);
   return true;
 }
 function rollMetaPrize() {
@@ -1268,7 +1413,6 @@ function initDreamUI() {
 
   // ---- 第四面墙：四类演出统一由本层承担 ----
   EventBus.on('fourthWall:fakeCrash', (data) => showFakeCrash(data));
-  EventBus.on('fourthWall:fakeCrashEnd', () => hideFakeCrash());
   EventBus.on('fourthWall:uiCorrupt', (data) => applyUICorrupt(data));
   EventBus.on('fourthWall:chatMessage', (data) => showChatMessage(data));
   EventBus.on('fourthWall:saveCorrupt', (data) => showSaveCorrupt(data));
@@ -1297,20 +1441,8 @@ function initDreamUI() {
   EventBus.on('sound:secretMelody', (mel) => {
     pushDreamToast((mel.icon || '🎵') + ' 发现旋律 · ' + mel.name, (mel.story || '') + (mel.hint ? '\n线索：' + mel.hint : ''), '', 7);
   });
-  EventBus.on('sound:melodyReward', (data) => {
-    pushDreamToast('🎵 ' + (data.name || '旋律') + ' 回响', (data.got || []).join('　'), 'gold', 5);
-  });
-
-  // ---- 理解路线（不战而胜）：逐条台词对话 ----
+  // 只听见残留的声音；战场里的梦魇不会因为回答而消失或狂暴。
   EventBus.on('mercy:start', (data) => showMercyDialog(data));
-  EventBus.on('mercy:complete', (data) => {
-    const nm = (data.encounter && data.encounter.name) || '梦境生物';
-    pushDreamToast('🕊 理解达成 · ' + nm, (data.got || []).join('　') || '它安静地离开了', 'green', 6);
-  });
-  EventBus.on('mercy:refuse', (data) => {
-    const nm = (data.encounter && data.encounter.name) || '梦境生物';
-    pushDreamToast('⚔️ 你选择了战斗', nm + ' 被激怒了（伤害 +25%）', 'red', 4);
-  });
 
   // ---- 梦境日记 ----
   EventBus.on('diary:add', () => { /* 日记面板打开时才渲染，无需实时刷新 */ });
@@ -1454,15 +1586,30 @@ const STORY_SPEAKERS = (function () {
   return table;
 })();
 
-function showStoryDialog(data) {
+function showStoryDialog(data, reserved) {
+  if (!data || !G || G.over || !StoryFlow.begin(data, reserved)) return;
   if (typeof WatchUI !== 'undefined') WatchUI.close();
-  if (!data || !StoryFlow.begin(data)) return;
+  if (typeof TouchControls !== 'undefined' && TouchControls.sheetOpen()) TouchControls.closeSheet();
   const panel = $('storyDialog');
   // 空数据直接忽略：undefined 进队列会在 _processStoryQueue 里抛错，
   // 面板停在 display:flex 且再也不会走 hideStoryDialog → 暂停无人恢复
   if (!panel) { StoryFlow.skip(data); return; }
+  // A chapter title must not cover the opening frames (e.g. W55). Hand the
+  // existing reading pause directly to the scene, without a live battle frame.
+  if (_actTimer || _actHideTimer) _clearActCard();
+  if (_fwCrashTimer) hideFakeCrash(true); // W30: hand off at the normal 800 ms cue
+  if (_deepTransTimer) hideDeepDreamTransition(true);
   storyQueue.push(data);
+  if (_firstRunSession && !_firstRunSession.entry && !currentStory) return;
   if (!storyTyping && panel.style.display !== 'flex') _processStoryQueue();
+  else if ((data.choices?.length || StoryFlow.key(data).startsWith('wave:')) && panel.dataset.inputLocked !== 'true') {
+    // A nonblocking line can still be on screen when a mandatory scene
+    // arrives. Pause immediately, before a late boss timer can overtake it.
+    panel.dataset.inputLocked = 'true';
+    if (!_storyReturnFocus && document.activeElement && !panel.contains(document.activeElement)) _storyReturnFocus = document.activeElement;
+    _pauseForStory();
+    $('storyText')?.focus?.({preventScroll:true});
+  }
 }
 
 /** 自动播放被浏览器拦截时给一个点击重试入口；始终静音，不暴露解除静音的控件。 */
@@ -1484,6 +1631,8 @@ function _showStoryVideoFallback(box, video, slot, canRetry) {
     };
   } else {
     fallback.textContent = '镜头暂不可用，文字记录仍可继续。';
+    box.dataset.unavailable = 'true';
+    if (box === $('storyMedia') && $('storyReading')) delete $('storyReading').dataset.film;
   }
   fallback.setAttribute('aria-label', (slot.title || '剧情镜头') + '播放状态');
   box.appendChild(fallback);
@@ -1525,6 +1674,8 @@ function _mountStoryVideo(box, slot) {
   };
   video.onplaying = () => {
     clearTimeout(video._fallbackTimer);
+    delete box.dataset.unavailable;
+    if (box === $('storyMedia') && $('storyReading')) $('storyReading').dataset.film = 'true';
     const fallback = box.querySelector('.story-media-fallback');
     if (fallback) fallback.remove();
   };
@@ -1550,6 +1701,7 @@ function _renderStoryMedia(data) {
   if (!slot || (!slot.video && !slot.poster)) return;
 
   box.style.display = 'block';
+  if ($('storyReading')) $('storyReading').dataset.film = 'true';
   box.setAttribute('aria-label', slot.title || '剧情镜头');
   _mountStoryVideo(box, slot);
 }
@@ -1568,24 +1720,266 @@ function _clearStoryMedia() {
   }
   while (box.firstChild) box.removeChild(box.firstChild);
   box.style.display = 'none';
+  delete box.dataset.unavailable;
+  if ($('storyReading')) delete $('storyReading').dataset.film;
   box.removeAttribute('aria-label');
 }
 
+// Optional close-ups reuse the reading pause, never the combat canvas. All
+// positions are integers in StoryProps. Playback, sound and timers are optional.
+function _cupIllustration(position) {
+  const cups = [0, 1, 2].map((i) => '<g transform="translate(' + (33+i*56) + ' 58)">' +
+    '<ellipse rx="22" ry="7" cy="27" fill="#101f25"/><path d="M12 -7 C32 -13 32 14 14 13" fill="none" stroke="#bfbca3" stroke-width="4"/>' +
+    '<path d="M-18 -12 L-14 21 Q0 27 14 21 L18 -12Z" fill="' + ['#b9b6a0','#9ebcba','#dfc085'][i] + '"/>' +
+    '<ellipse rx="18" ry="6" cy="-12" fill="#535d56" stroke="#e4d7ad" stroke-width="3"/>' +
+    '<path d="M-12 -3L-10 14" stroke="#fffbd4" opacity=".45" stroke-width="3"/></g>').join('');
+  const cup = '<g transform="translate(' + (position?'233 63':'293 35') + ') rotate(' + ((position-1)*90) + ')">' +
+    '<path d="M19 -7 C40 -9 40 9 19 7" stroke="#ead9b1" stroke-width="5" fill="none"/>' +
+    '<circle r="21" fill="#dcc9a5"/><circle r="17" fill="#675e4f"/>' +
+    '<path d="M6 -19 A20 20 0 1 1 -6 -19" fill="none" stroke="#709fbe" stroke-width="4"/>' +
+    '<path d="M-5 -21 L0 -14 L5 -21" fill="#1b3036"/>' + (position
+      ? '<ellipse rx="5" ry="3" cy="4" cx="-5" fill="#a39677"/>'
+      : '<circle r="16" fill="#c0b69b"/><circle r="11" fill="#aa9577" stroke="#e1d4ae" stroke-width="3"/>') + '</g>';
+  return '<svg viewBox="0 0 334 112" aria-hidden="true">' +
+    '<rect width="334" height="112" rx="6" fill="#132e39"/><path d="M0 56H334V111H0Z" fill="#614e3e"/>' +
+    '<path d="M0 58H334 M0 98H334 M164 0V57" stroke="#947a55" stroke-width="3"/>' +
+    '<path d="M31 5l-5 13m26 7l-4 9m41-29l-8 19m58-20l-6 17m62-12l-4 11m49-15l-6 18m42-19l-5 13" stroke="#74a7b5" stroke-width="2"/>' +
+    cups + '<circle cx="233" cy="63" r="25" fill="none" stroke="#eadfb7" stroke-width="2" stroke-dasharray="5 2"/>' +
+    '<path d="M228 91l5 6 5-6" fill="none" stroke="#8dcced" stroke-width="4"/>' + cup + '</svg>';
+}
+
+function _clockIllustration(position) {
+  const ticks = Array.from({length:60}, (_, i) =>
+    '<path d="M0 -46v' + (i%5?3:7) + '" stroke-width="' + (i%5?1:2) + '" transform="rotate(' + 6*i + ')"/>').join('');
+  return '<svg viewBox="0 0 112 112" aria-hidden="true"><g transform="translate(56 56)">' +
+    '<circle r="53" fill="#162d34" stroke="#997b4c" stroke-width="3"/><circle r="48" fill="#ede1bc"/>' +
+    '<g stroke="#78644c">' + ticks + '</g><path d="M0 0L26 1" stroke="#524638" stroke-width="4"/>' +
+    '<path d="M0 0V-36" transform="rotate(42)" stroke="#524638" stroke-width="3"/>' +
+    '<path d="M0 -46V-33" transform="rotate(84)" stroke="#ae452e" stroke-width="4"/>' +
+    '<path d="M0 0V-43" transform="rotate(' + 6*position + ')" stroke="#216879" stroke-width="2.5"/>' +
+    '<circle r="4" fill="#725836"/><text x="0" y="25" text-anchor="middle" font-size="10" fill="#384746" font-family="monospace">03:07</text></g></svg>';
+}
+
+function _tapeIllustration(position, done) {
+  const wave = [2,5,8,3,4,8,7,4,5,2,4,9,11,4,6,7,3,4,2,7,9,12,4,6,1,2,1,3,1,2,3,2,5,12,8,16,10,22,14,11,7,13,10,12,5,4,6,9,7,12,6,10,17,8,10,5,6,11,8,7,9,6,4,6];
+  const bars = wave.map((v,i) => '<path d="M' + (12+4*i) + ' ' + (34-v) + 'v' + (v*2) + '" stroke="' +
+    (i<32 ? '#8eb4b7' : done ? '#efc381' : '#41595c') + '" stroke-width="2"/>').join('');
+  const x = 12 + (position-415)*32;
+  return '<svg viewBox="0 0 280 70" aria-hidden="true"><rect width="280" height="70" rx="5" fill="#10252b"/>' +
+    '<path d="M12 34H268" stroke="#496a6c"/>' + bars +
+    '<path d="M140 5V65" stroke="#fcda88" stroke-dasharray="3 3"/><path d="M' + x + ' 8V61" stroke="#f3e7bd" stroke-width="2"/>' +
+    '<path d="M' + (x-4) + ' 5h8l-4 5Z" fill="#f3e7bd"/></svg>';
+}
+
+function _closeStoryInspect() {
+  const panel = $('storyDialog'), box = $('storyInspect'), open = $('storyInspectOpen');
+  if (panel) delete panel.dataset.inspecting;
+  if (box) { box.hidden = true; box.innerHTML = ''; box.onkeydown = null; }
+  if (open) { open.hidden = true; open.onclick = null; }
+}
+
+function _offerStoryInspect(data) {
+  const state = StoryProps.get(data), button = $('storyInspectOpen'), run = G;
+  if (!button || !state) return;
+  button.hidden = false;
+  button.textContent = (state.done ? '再看一眼 · ' + StoryProps.defs[data.wave].name
+    : data.inspectLabel || '可选观察 · ' + StoryProps.defs[data.wave].name) + ' ›';
+  button.onclick = () => {
+    if (G === run && currentStory === data && StoryProps.get(data)) _openStoryInspect(data);
+  };
+}
+
+function _openStoryInspect(data) {
+  const run = G, panel = $('storyDialog'), box = $('storyInspect'), wave = data.wave;
+  if (!box || !panel || !StoryProps.get(data)) return;
+  const spec = StoryProps.defs[wave], cup = wave === 5, clock = wave === 19;
+  const heading = cup ? '三只杯子围着一圈干掉的水痕。窗边的第四只，少了一小块。'
+    : clock ? '纸上的两根针可以分开。屋里的钟停了，但有人还在记时。'
+      : '透明窗里的磁带还在转。有人在进度条上留了一道细细的刻痕。';
+  const hint = cup ? '把蓝边杯放回空圈，再把缺口对准圈下的蓝痕。'
+    : clock ? '拖动蓝针，或用进退按钮，让描图纸上的时间对上手表。'
+      : '把白线移到 06:59，再按「试听这里」。';
+  const direction = cup ? ['向左转','向右转'] : clock ? ['退一分','进一分'] : ['退一秒','进一秒'];
+  panel.dataset.inspecting = String(wave);
+  panel.scrollTop = 0;
+  box.hidden = false;
+  box.innerHTML = '<header><b id="storyInspectName">' + spec.name + '</b><button type="button" id="storyInspectBack">返回对话</button></header>' +
+    '<p>' + heading + '</p><div class="story-object"><div id="storyPropDrawing"></div>' +
+    '<output id="storyPropReading"></output></div>' +
+    (wave === 52 ? '<input id="storyPropTape" type="range" min="415" max="423" step="1" aria-label="录音位置"/>' : '') +
+    '<div class="story-prop-buttons"><button type="button" id="storyPropLeft">' + direction[0] + '</button>' +
+    (clock ? '' : '<button type="button" id="storyPropAct">' + (cup ? '放入空圈' : '试听这里') + '</button>') +
+    '<button type="button" id="storyPropRight">' + direction[1] + '</button></div>' +
+    '<p role="status" aria-live="polite" id="storyPropCaption"></p>' +
+    '<details class="story-prop-hint"><summary>需要一点提示</summary><p>' + hint + '</p></details>';
+  const back = $('storyInspectBack'), drawing = $('storyPropDrawing'), reading = $('storyPropReading');
+  const caption = $('storyPropCaption'), left = $('storyPropLeft'), right = $('storyPropRight');
+  const hintBox = box.querySelector('.story-prop-hint');
+  const action = clock ? null : $('storyPropAct'), tape = wave === 52 ? $('storyPropTape') : null;
+  const alive = () => G === run && currentStory === data && !box.hidden && back === $('storyInspectBack');
+  const exit = () => {
+    if (!alive()) return;
+    _closeStoryInspect();
+    _offerStoryInspect(data);
+    $('storyInspectOpen').focus?.();
+  };
+  back.onclick = exit;
+  box.onkeydown = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); exit(); } };
+  let paintedPosition = null, paintedDone = null, paintedPreview = null;
+  function paint(state, preview) {
+    const {position:p, done} = state;
+    if (p === paintedPosition && done === paintedDone && preview === paintedPreview) return;
+    const redraw = p !== paintedPosition || done !== paintedDone;
+    paintedPosition = p; paintedDone = done; paintedPreview = preview;
+    const stamp = clock ? '03:' + String(p).padStart(2,'0') : String(Math.floor(p/60)).padStart(2,'0') + ':' + String(p%60).padStart(2,'0');
+    if (redraw) drawing.innerHTML = cup ? _cupIllustration(p) : clock ? _clockIllustration(p) : _tapeIllustration(p,done);
+    reading.textContent = cup ? ['第四个圈空着','缺口朝上','缺口向右','缺口朝下','缺口向左'][p]
+      : clock ? '描图纸 ' + stamp + ' ｜ 手表 03:14' : (done ? '06:59 → 07:00 …' : stamp + ' ／ 标记 06:59');
+    if (clock) {
+      drawing.setAttribute('aria-valuenow',p);
+      drawing.setAttribute('aria-valuetext',stamp);
+    }
+    if (tape) {
+      tape.value = p; tape.disabled = done; tape.setAttribute('aria-valuetext',stamp);
+    }
+    left.disabled = done || (cup ? p === 0 : p === spec.min);
+    right.disabled = done || (cup ? p === 0 : p === spec.max);
+    if (action) action.hidden = cup && p > 0;
+    if (done && tape) action.textContent = '再听一遍';
+    hintBox.hidden = done;
+    if (done && hintBox.open) hintBox.open = false;
+    caption.dataset.observed = String(done);
+    if (cup) caption.textContent = done ? '蓝边杯挨着另外三只，缺口恰好对上那道蓝痕。'
+      : p ? '蓝痕在最下边。缺口还差一点，再转转。' : '三只杯子挨在一起。蓝边的那只，靠在窗框旁。';
+    else if (clock) caption.textContent = done ? '两行字隔了七分钟。挂钟没走，写字的人看的是自己的手表。'
+      : '两根针相隔 ' + (p-7) + ' 格。黑针是停电的时刻，蓝针只在纸上走。';
+    else caption.textContent = done ? '〔雨声变轻，磁带还在转〕过了七分钟，后面还有一段。'
+      : preview ? (p < spec.target ? '〔雨点敲窗〕还早一点，往后找。' : '〔带子沙沙响〕退回白线经过虚线的地方。')
+        : p === spec.target ? '白线和虚线重合了。按“试听这里”。' : '移动白线，或用下方按钮逐秒寻找。';
+  }
+  function move(value, preview = false) {
+    if (!alive()) return;
+    const before = StoryProps.get(data);
+    if (!before) return;
+    const state = StoryProps.move(data,value,preview);
+    paint(state,preview);
+    if (typeof SFX !== 'undefined' && SFX.on) {
+      if (tape && preview) {
+        SFX.noise(.48,.08,1350,'ui');
+        if (state.done) SFX.noise(.35,.04,950,'ui',.38);
+      } else if (cup && state.position !== before.position) {
+        SFX.tone(before.position ? 468 : 355,.11,'sine',.055,-46,'ui');
+      } else if (clock && state.position !== before.position) {
+        SFX.tone(210,.04,'triangle',.03,-30,'ui');
+      }
+    }
+    // Keep the next usable control under the keyboard after a step hides the
+    // focused button. Never close automatically or require sound to solve it.
+    if (state.done && !before.done) {
+      caption.tabIndex = -1; caption.focus?.();
+    } else if (cup && !before.position && state.position) right.focus?.();
+  }
+  function step(n) {
+    if (!alive()) return;
+    const p = StoryProps.get(data)?.position;
+    if (Number.isInteger(p)) move(cup ? (p-1+n+4)%4+1 : Math.max(spec.min,Math.min(spec.max,p+n)));
+  }
+  left.onclick = () => step(-1); right.onclick = () => step(1);
+  if (action) action.onclick = () => move(cup ? 1 : +tape.value,true);
+  if (tape) tape.oninput = () => move(+tape.value);
+  if (clock) {
+    drawing.setAttribute('role','slider'); drawing.tabIndex = 0;
+    drawing.setAttribute('aria-label','蓝色分针'); drawing.setAttribute('aria-valuemin',spec.min);
+    drawing.setAttribute('aria-valuemax',spec.max);
+    drawing.onkeydown = e => {
+      if (['ArrowLeft','ArrowDown','ArrowRight','ArrowUp','Home','End'].includes(e.key)) {
+        e.preventDefault();
+        if (e.key === 'Home' || e.key === 'End') move(e.key === 'Home' ? spec.min : spec.max);
+        else step(['ArrowLeft','ArrowDown'].includes(e.key) ? -1 : 1);
+      }
+    };
+    const turn = e => {
+      const bounds = drawing.getBoundingClientRect();
+      const x = (e.clientX-bounds.left)/bounds.width-.5, y = (e.clientY-bounds.top)/bounds.height-.5;
+      if (x*x+y*y < .012 || x < 0) return;
+      move(Math.round(Math.atan2(x,-y)*30/Math.PI));
+    };
+    drawing.onpointerdown = e => {
+      if (e.button !== 0 || !e.isPrimary) return;
+      drawing.setPointerCapture(e.pointerId); turn(e);
+    };
+    drawing.onpointermove = e => { if (drawing.hasPointerCapture(e.pointerId)) turn(e); };
+  }
+  const state = StoryProps.get(data);
+  paint(state,false);
+  (state.done ? back : cup ? (state.position ? right : action) : clock ? drawing : tape).focus?.({preventScroll:true});
+}
+
+// A single reading viewport owns the long text and the optional film.
+// Controls remain outside it, so enlarging text never hides the last answer.
+let _storyReadingObserver = null;
+function _storyScrollCue() {
+  const reading = $('storyReading'), cue = $('storyScrollCue');
+  if (!reading || !cue) return;
+  const overflow = reading.scrollHeight - reading.clientHeight;
+  cue.hidden = !currentStory || !(overflow > 1);
+  if (!cue.hidden) cue.textContent = overflow - reading.scrollTop > 2
+    ? (document.body.classList.contains('phone-ui') ? '↓ 还有下文 · 向上滑动' : '↓ 还有下文 · 滚动或按 ↓')
+    : '↑ 已读到末尾 · 向上回看';
+}
+function _observeStoryReading() {
+  const reading = $('storyReading');
+  if (!reading) return;
+  _storyReadingObserver?.disconnect();
+  reading.scrollTop = 0;
+  reading.onscroll = _storyScrollCue;
+  if (typeof ResizeObserver === 'function') {
+    _storyReadingObserver = new ResizeObserver(_storyScrollCue);
+    for (const el of [reading, $('storyText'), $('storyEcho'), $('storyMedia')]) if (el) _storyReadingObserver.observe(el);
+  }
+  _storyScrollCue();
+}
+let _storyReturnFocus = null;
+// Native controls retain their keyboard defaults. Only the active, blocking
+// dialog owns Tab so a space/Enter cannot silently buy or use a battle item.
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Tab') return;
+  const panel = $('storyDialog');
+  if (panel?.dataset.inputLocked !== 'true') return;
+  const items = [...panel.querySelectorAll('button:not(:disabled),input:not(:disabled),summary,[tabindex="0"]')]
+    .filter(el => el.getClientRects().length && !el.hidden);
+  if (!items.length) return;
+  const first = items[0], last = items.at(-1), active = document.activeElement;
+  if (e.shiftKey && (active === first || !items.includes(active))) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && (active === last || !items.includes(active))) { e.preventDefault(); first.focus(); }
+}, true);
+
 function _processStoryQueue() {
+  // A queued introduction becomes stale if the boss has already fallen.
+  if (G?.finalTransition) storyQueue = storyQueue.filter(row => !row.bossIntro);
+  // Once the earned finite victory is waiting for its final answer, do not
+  // layer a late intro from the defeated boss over that answer or the result.
+  if (G?.mode !== 'unlimited' && G?.finalTransition?.ready && currentStory &&
+      StoryFlow.key(currentStory) === 'wave:60' && StoryFlow.state().events['wave:60']?.status !== 'pending') {
+    hideStoryDialog(); return;
+  }
   if (!storyQueue.length) { hideStoryDialog(); return; }
   const data = storyQueue.shift();
   currentStory = data;
   if (!StoryFlow.allowed()) { StoryFlow.skip(data); _processStoryQueue(); return; }
   const panel = $('storyDialog');
   if (!panel) return;
+  _closeStoryInspect();
   panel.style.display = 'flex';
+  panel.scrollTop = 0;
   if (typeof Music !== 'undefined') Music.setDucking(true);
-  // 选择剧情和带视频的主线镜头都会暂停战斗，避免玩家看剧情时防线继续受击。
+  // 所有主线、选择与视频都暂停战斗；普通无选项的战场台词照常播放。
   const hasChoices = !!(data.choices && data.choices.length);
   const mediaSlots = typeof STORY_VIDEO_SLOTS !== 'undefined' ? STORY_VIDEO_SLOTS : null;
   const mediaSlot = mediaSlots && data && data.sceneId ? mediaSlots[data.sceneId] : null;
   const hasVideo = !!(mediaSlot && typeof mediaSlot.video === 'string' && mediaSlot.video.trim());
-  if (hasChoices || hasVideo) {
+  if (hasChoices || hasVideo || StoryFlow.key(data).startsWith('wave:') || panel.dataset.inputLocked === 'true') {
+    if (!_storyReturnFocus && document.activeElement && !panel.contains(document.activeElement)) _storyReturnFocus = document.activeElement;
     panel.dataset.inputLocked = 'true';
     _pauseForStory();
   } else {
@@ -1617,7 +2011,7 @@ function _processStoryQueue() {
     rail.innerHTML=act?['I','II','III','IV','V'].map((label,i)=>'<span aria-hidden="true" data-stage="'+(i<act.index?'past':i===act.index?'current':'later')+'">'+label+'</span>').join(''):'';
     rail.setAttribute('aria-label',act?'主线第'+(act.index+1)+'幕，共5幕':'主线章节');
   }
-  if (storyMeta) storyMeta.textContent = [act?act.title:data.actTitle, data.wave ? '梦境记录 · 第 ' + data.wave + ' 波' : '梦境记录 · 未知时间'].filter(Boolean).join('　/　');
+  if (storyMeta) storyMeta.textContent = [act?act.title:data.actTitle, data.wave ? '第' + data.wave + '波' : '梦境记录 · 未知时间'].filter(Boolean).join(' / ');
   if (spEl) {
     spEl.textContent = data.speaker || '???';
     spEl.style.color = sp.color;
@@ -1628,7 +2022,8 @@ function _processStoryQueue() {
   if (deco) deco.style.background = 'linear-gradient(90deg,' + sp.glow + ',transparent)';
   // 角色小档案（来自 story.js，沉浸感：说话的人是谁）
   if (deco && sp.desc) deco.title = (data.speaker || '') + '：' + sp.desc;
-  const textEl = $('storyText');
+  const textEl = $('storyText'), echo = $('storyEcho');
+  if (echo) { echo.textContent = StoryFlow.echo(data); echo.hidden = !echo.textContent; }
   _renderStoryMedia(data);
   textEl.textContent = '';
   textEl.scrollTop = 0;
@@ -1638,6 +2033,7 @@ function _processStoryQueue() {
   const nextEl = $('storyNext');
   nextEl.style.display = hasChoices ? 'none' : '';
   storyTyping = true;
+  _observeStoryReading();
   textEl.classList.add('typing');
 
   // 打字机效果
@@ -1647,8 +2043,7 @@ function _processStoryQueue() {
   _storyTimer = setInterval(() => {
     if (i < text.length) {
       textEl.textContent += text[i++];
-      // 追字时保持滚动到底部（长文案不再顶穿上沿）
-      textEl.scrollTop = textEl.scrollHeight;
+      // The reader owns the scroll position, including during typewriter playback.
     } else {
       clearInterval(_storyTimer); _storyTimer = null;
       storyTyping = false;
@@ -1671,66 +2066,61 @@ function _processStoryQueue() {
     }
     return false;
   };
-  textEl.title = '点击显示完整对话';
-  textEl.onclick = finishTyping;
-  nextEl.onclick = () => { if (!finishTyping()) { StoryKnowledge.record(data); _processStoryQueue(); } };
+  const run = G, skipEl = $('storySkip');
+  if (skipEl) {
+    skipEl.hidden = false;
+    skipEl.onclick = ev => {
+      if (G !== run || data !== currentStory || panel.dataset.inspecting || ev?.detail > 1) return;
+      StoryFlow.skip(data);
+      _processStoryQueue();
+    };
+  }
+  textEl.title = '点击或按回车显示完整对话';
+  textEl.onclick = () => { if (G === run && data === currentStory) finishTyping(); };
+  textEl.onkeydown = e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); textEl.onclick(); return; }
+    const reading = $('storyReading');
+    if (!reading) return;
+    const page = Math.max(44,reading.clientHeight-32), y = reading.scrollTop;
+    const to = {ArrowDown:y+36,ArrowUp:y-36,PageDown:y+page,PageUp:y-page,Home:0,End:reading.scrollHeight}[e.key];
+    if (Number.isFinite(to)) { e.preventDefault(); e.stopPropagation(); reading.scrollTop = to; }
+  };
+  if (panel.dataset.inputLocked === 'true') textEl.focus?.({preventScroll:true});
+  nextEl.onclick = () => {
+    if (G !== run || data !== currentStory || hasChoices) return;
+    if (!finishTyping()) { StoryFlow.acknowledge(data); _processStoryQueue(); }
+  };
 }
 
-/** 渲染剧情选项，并在点击时用统一解释器兑现选项承诺 */
+/** 渲染回答；不从选项文本推断任何战斗效果。 */
 function _renderStoryChoices(data) {
   const box = $('storyChoices');
   const nextEl = $('storyNext');
   if (!box) return;
+  _offerStoryInspect(data);
+  const run = G;
   box.style.display = '';
+  box.scrollTop = 0;
   box.innerHTML = data.choices.map((c, idx) =>
     '<button class="story-choice" data-idx="' + idx + '">' + (c.text || '…') + '</button>'
   ).join('');
   if (nextEl) nextEl.style.display = 'none';
   box.querySelectorAll('.story-choice').forEach(btn => {
     btn.onclick = () => {
+      if (G !== run || currentStory !== data || $('storyDialog').dataset.inspecting) return;
       const choice = data.choices[+btn.dataset.idx];
       _applyStoryChoice(choice, data);
     };
   });
 }
 
-/**
- * 执行剧情选项：把「选项文案里承诺的东西」真的发到玩家手上
- * @param {object} choice - { text, effect }
- * @param {object} data - 剧情数据（用于取说话人，判断好感度归属）
- */
+// Only the visible scene can accept a click; stale detached buttons from a
+// different queue or run must not answer on the player's behalf.
 function _applyStoryChoice(choice, data) {
-  if (!choice) { _processStoryQueue(); return; }
-  const eff = choice.effect || '';
-  const event = StoryFlow.state().events[StoryFlow.key(data)];
-  if (event && event.status === 'settled') return;
-
-  // ---- 特殊抉择：理解 / 攻击（不是文案效果，走 MercyPath 的真实结算）----
-  if (eff.indexOf('__mercy_') === 0) {
-    StoryFlow.state().events[StoryFlow.key(data)] = { wave: G.wave, status: 'settled', method: 'manual' };
-    const isComplete = eff.indexOf('__mercy_complete__') === 0;
-    const encId = eff.replace('__mercy_complete__', '').replace('__mercy_refuse__', '');
-    let line = '✦ 你做出了选择';
-    if (typeof MercyPath !== 'undefined') {
-      if (isComplete) {
-        const r = MercyPath.completeMercy(encId);
-        const got = (r && r.got) || [];
-        const nm = (r && r.encounter && r.encounter.name) || '梦境生物';
-        line = '🕊 理解达成：' + nm + (got.length ? '（' + got.join('　') + '）' : ' 安静地离开了');
-        pushDreamToast('🕊 理解 · ' + nm, got.join('　') || '它安静地离开了', 'green', 6);
-      } else {
-        const enc = MercyPath.refuseMercy();
-        line = '⚔️ 你选择了战斗；' + ((enc && enc.name) || '它') + ' 被激怒（伤害 +25%）';
-      }
-    }
-    _showChoiceResult(line, 2400);
-    return;
-  }
-
-  const result = StoryFlow.settle(data, choice, 'manual');
-  const got = (result && result.got) || [];
-  _showChoiceResult(got.length ? '✓ 实际获得：' + got.join('　')
-    : (eff ? '✦ 已记入梦境日记：' + eff : '✦ 你做出了选择'), 2800);
+  if (!choice || data !== currentStory || !StoryFlow.settle(data, choice, 'manual')) return;
+  _closeStoryInspect();
+  if ($('storySkip')) { $('storySkip').hidden = true; $('storySkip').onclick = null; }
+  _showChoiceResult(choice.effect || '你点了点头。', 4600);
 }
 
 /** 展示选择结果，并自动/手动继续对话 */
@@ -1738,20 +2128,36 @@ function _showChoiceResult(line, autoMs) {
   const box = $('storyChoices');
   const nextEl = $('storyNext');
   if (box) {
-    box.innerHTML = '<div class="story-result"></div>';
+    box.innerHTML = '<div class="story-result" role="status"></div>';
     box.querySelector('.story-result').textContent = line;
     box.style.display = '';
   }
+  const run = G, data = currentStory;
+  const advance = () => {
+    if (G !== run || currentStory !== data) return;
+    clearTimeout(_storyAutoNext);
+    _processStoryQueue();
+  };
   if (nextEl) {
     nextEl.style.display = '';
-    nextEl.onclick = () => { clearTimeout(_storyAutoNext); _processStoryQueue(); };
+    nextEl.onclick = advance;
+    nextEl.focus?.();
   }
   clearTimeout(_storyAutoNext);
-  _storyAutoNext = setTimeout(() => _processStoryQueue(), autoMs || 2600);
+  _storyAutoNext = setTimeout(advance, autoMs || 4600);
 }
 
 function hideStoryDialog() {
   currentStory = null;
+  _storyReadingObserver?.disconnect(); _storyReadingObserver = null;
+  if ($('storyReading')) $('storyReading').onscroll = null;
+  if ($('storyScrollCue')) $('storyScrollCue').hidden = true;
+  _closeStoryInspect();
+  const echo = $('storyEcho');
+  if (echo) { echo.hidden = true; echo.textContent = ''; }
+  if ($('storyText')) { $('storyText').onclick = null; $('storyText').onkeydown = null; }
+  if ($('storyNext')) $('storyNext').onclick = null;
+  if ($('storySkip')) $('storySkip').onclick = null;
   if (_storyTimer) { clearInterval(_storyTimer); _storyTimer = null; }
   clearTimeout(_storyAutoNext);
   _clearStoryMedia();
@@ -1766,12 +2172,22 @@ function hideStoryDialog() {
   }
   // 隐藏暗角
   const vig = $('storyVignette');
-  if (vig) { vig.style.opacity = '0'; setTimeout(() => vig.style.display = 'none', 400); }
+  if (vig) { vig.style.opacity = '0'; setTimeout(() => { if (!currentStory) vig.style.display = 'none'; }, 400); }
   storyQueue = [];
   storyTyping = false;
   if (panel) delete panel.dataset.inputLocked;
   if (typeof Music !== 'undefined') Music.setDucking(false);
   _resumeAfterStory();
+  if (_storyReturnFocus?.isConnected && !G?.over && $('overlay')?.style.display !== 'flex')
+    _storyReturnFocus.focus?.({preventScroll:true});
+  _storyReturnFocus = null;
+  const pendingFinal = G?.finalTransition;
+  if (pendingFinal?.ready && !G.over) {
+    // Defer until reset/newGame/applySave has had the chance to replace G.
+    setTimeout(() => {
+      if (G?.finalTransition === pendingFinal && !G.over && !currentStory) resolveFinalWave();
+    },0);
+  }
   // 剧情读完后，把排队等着的第四面墙演出放出来
   _flushPendingFourthWall();
 }
@@ -1861,19 +2277,9 @@ function showNPCPanel() {
           '<div class="npc-ability">' + (npc.desc || '') +
             (dialog && dialog.stationed ? '<span class="npc-stationed">' + dialog.stationed + '</span>' : '') + '</div>' +
           (inst ? '<div class="npc-room">驻守中</div>' :
-            '<button class="npc-recruit-btn" data-id="' + npc.id + '">招募</button>') +
+            '<div class="npc-room">' + (npc.id === 'healer_npc' ? '第 11 波自动驻守' : '居民档案 · 未驻守') + '</div>') +
           '</div>';
       }).join('');
-      list.querySelectorAll('.npc-recruit-btn').forEach(btn => {
-        btn.onclick = () => {
-          const rooms = ['lane_0', 'lane_1', 'lane_2'];
-          const usedRooms = NPCGuardians.getRecruited().map(n => n.roomId);
-          const freeRoom = rooms.find(r => usedRooms.indexOf(r) < 0) || 'lane_0';
-          const npc = NPCGuardians.recruitNPC(btn.dataset.id, freeRoom);
-          if (npc) pushDreamToast('👥 招募成功', (npc.def && npc.def.name) + ' 已驻守防线', 'green');
-          showNPCPanel(); // 刷新
-        };
-      });
     }
   }
   panel.style.display = '';
@@ -1963,7 +2369,6 @@ let fourthWallActive = false;
 let _fwCrashTimer = null, _fwChatTimer = null, _fwRevertTimer = null;
 /** 剧情框正展示时，全屏第四面墙演出先排队（避免盖住玩家正在读的剧情与选项） */
 let _fwPending = null;
-let _fwPendingTimer = null;
 
 /** 剧情框是否正在展示 */
 function _storyPanelOpen() {
@@ -1980,9 +2385,6 @@ function showFakeCrash(data) {
   if (!StoryFlow.allowed()) return;
   if (_storyPanelOpen()) {
     _fwPending = data || {};
-    clearTimeout(_fwPendingTimer);
-    // 兜底：玩家一直没点「继续」时，20 秒后仍把演出放出来，避免演出丢失
-    _fwPendingTimer = setTimeout(() => { _flushPendingFourthWall(); }, 20000);
     return;
   }
   _playFakeCrash(data);
@@ -1990,8 +2392,7 @@ function showFakeCrash(data) {
 
 /** 释放排队的第四面墙演出 */
 function _flushPendingFourthWall() {
-  if (!StoryFlow.allowed()) return;
-  clearTimeout(_fwPendingTimer);
+  if (!StoryFlow.allowed() || G.over) return;
   if (!_fwPending) return;
   const d = _fwPending;
   _fwPending = null;
@@ -2002,9 +2403,22 @@ function _flushPendingFourthWall() {
  * 假崩溃演出（蓝屏风格，多行文案完整展示）
  * @param {object} [data] - { title, content }
  */
+function _holdFullScreenStory() {
+  if (typeof WatchUI !== 'undefined') WatchUI.close();
+  if (typeof TouchControls !== 'undefined' && TouchControls.sheetOpen()) TouchControls.closeSheet();
+  _clearActCard();
+  _pauseForStory();
+  if ($('storyDialog')) $('storyDialog').dataset.inputLocked = 'true';
+}
+function _releaseFullScreenStory() {
+  if (_fwCrashTimer || _deepTransTimer || _storyPanelOpen()) return;
+  if ($('storyDialog')) delete $('storyDialog').dataset.inputLocked;
+  _resumeAfterStory();
+}
 function _playFakeCrash(data) {
   const overlay = $('fourthWallOverlay');
   if (!overlay) return;
+  _holdFullScreenStory();
   fourthWallActive = true;
   overlay.innerHTML =
     '<div class="bsod-icon">:(</div>' +
@@ -2020,15 +2434,18 @@ function _playFakeCrash(data) {
   const bar = overlay.querySelector('.bsod-bar i');
   requestAnimationFrame(() => { if (bar) bar.style.width = '100%'; });
   clearTimeout(_fwCrashTimer);
-  _fwCrashTimer = setTimeout(() => hideFakeCrash(), 3400);
+  // Own the 3 s deadline here; an old run's engine notification cannot
+  // dismiss a later run's overlay or a scene deferred while reading.
+  _fwCrashTimer = setTimeout(() => hideFakeCrash(), 3000);
 }
 
-/** 收起假崩溃（引擎的 fakeCrashEnd 也会走到这里） */
-function hideFakeCrash() {
-  clearTimeout(_fwCrashTimer);
+function hideFakeCrash(handOff = false) {
+  if (!_fwCrashTimer) return;
+  clearTimeout(_fwCrashTimer); _fwCrashTimer = null;
   const overlay = $('fourthWallOverlay');
   if (overlay) overlay.style.display = 'none';
   fourthWallActive = false;
+  if (!handOff) _releaseFullScreenStory();
 }
 
 /**
@@ -2135,7 +2552,8 @@ let _deepTransTimer = null;
 function showDeepDreamTransition(data) {
   if (!StoryFlow.allowed()) return;
   const overlay = $('deepDreamTransition');
-  if (!overlay) return;
+  if (!overlay || _storyPanelOpen()) return;
+  _holdFullScreenStory();
   const text = overlay.querySelector('.deep-dream-text');
   const sub = overlay.querySelector('.deep-dream-sub');
   if (text) text.textContent = data && data.name ? ('正在坠入「' + data.name + '」…') : '正在坠入深层梦境…';
@@ -2152,14 +2570,16 @@ function showDeepDreamTransition(data) {
     .filter(Boolean).join('\n');
   overlay.style.display = 'flex';
   clearTimeout(_deepTransTimer);
-  _deepTransTimer = setTimeout(() => { overlay.style.display = 'none'; }, 4200);
+  _deepTransTimer = setTimeout(() => hideDeepDreamTransition(), 4200);
 }
 
 /** 收起深层转场（进入战斗或提前退出时） */
-function hideDeepDreamTransition() {
-  clearTimeout(_deepTransTimer);
+function hideDeepDreamTransition(handOff = false) {
+  if (!_deepTransTimer) return;
+  clearTimeout(_deepTransTimer); _deepTransTimer = null;
   const overlay = $('deepDreamTransition');
   if (overlay) overlay.style.display = 'none';
+  if (!handOff) _releaseFullScreenStory();
 }
 
 // === 碎片弹出 ===
@@ -2175,33 +2595,19 @@ function showFragmentPopup(data) {
   }
 }
 
-// === 理解对话（不战而胜）：逐条播台词 → 由玩家决定理解或攻击 ===
+// 将同一段回声放在一页，避免连续排队三次、跳过或恢复时卡在半句。
 function showMercyDialog(data) {
   if (!StoryFlow.allowed()) { StoryFlow.cancelMercy(); return; }
-  if (!data || typeof MercyPath === 'undefined') return;
-  const encounter = data.encounter || {};
-  const encId = encounter.id || '';
-  _pauseForStory();
-  let lines = [];
-  try { lines = MercyPath.getDialogueLines() || []; } catch (e) { lines = []; }
-  if (!lines.length) {
-    lines = [{ speaker: encounter.name || '???', text: encounter.dialogue || encounter.desc || '……' }];
-  }
-  const parts = lines.map(l => ({
-    speaker: l.speaker || encounter.name || '???',
-    text: l.text || '……',
-  }));
-  // 前面的台词逐条入场（无选项），最后一条挂上抉择
-  parts.slice(0, -1).forEach(p => showStoryDialog({ speaker: p.speaker, text: p.text }));
-  const last = parts[parts.length - 1];
+  if (!data?.encounter || typeof MercyPath === 'undefined') return;
+  const encounter = data.encounter;
+  const lines = MercyPath.getDialogueLines();
+  const text = lines.length ? lines.map(line => line.speaker + '：' + line.text).join('\n') : encounter.desc;
   showStoryDialog({
-    speaker: last.speaker,
-    text: last.text + '\n\n（它停了下来，没有反抗。你打算怎么做？）',
+    storyId: 'mercy:' + encounter.id, mercyId: encounter.id,
+    speaker: encounter.name, text,
     choices: [
-      { text: '🕊 理解它 — ' + ((encounter.reward && encounter.reward.text) || '结束这场无意义的战斗'),
-        effect: '__mercy_complete__' + encId },
-      { text: '⚔️ 攻击它 — 继续把梦打碎',
-        effect: '__mercy_refuse__' + encId },
+      { text: '在心里答一声“听见了”。', effect: '你的声音绕过走廊，轻轻落回自己耳边。' },
+      { text: '陪这段回声安静一会儿。', effect: '那句话慢慢散了。玻璃上，又有一滴雨开始往下走。' },
     ],
   });
 }
@@ -2233,44 +2639,49 @@ function wireDreamMenuButtons() {
  * ================================================================== */
 let _actTimer = null, _actHideTimer = null;
 
+function _clearActCard() {
+  clearTimeout(_actTimer); clearTimeout(_actHideTimer);
+  _actTimer = _actHideTimer = null;
+  const el = $('actCard');
+  if (el) { el.style.display = 'none'; el.classList.remove('show', 'out'); }
+}
+
 /** 章节卡演出：先暂停游戏，避免全屏遮住时被偷家 */
 function showActCard(act, title, sub) {
-  if (!StoryFlow.allowed()) return;
+  if (_firstRunSession || !StoryFlow.allowed() || _fwCrashTimer || _deepTransTimer || _storyPanelOpen() || (G.finalTransition && G.mode !== 'unlimited')) return;
   const el = $('actCard');
   if (!el) return;
+  // A note opened before the delayed card owns a separate pause. Restore its
+  // prior state before covering it, otherwise the story inherits a false pause.
+  if (typeof WatchUI !== 'undefined') WatchUI.close();
+  _clearActCard();
   _pauseForStory();
+  const panel = $('storyDialog');
+  if (panel) panel.dataset.inputLocked = 'true';
   $('acAct').textContent = act || '';
   $('acTitle').textContent = title || '';
   $('acSub').textContent = sub || '';
-  el.classList.remove('out', 'show');
   el.style.display = 'flex';
   void el.offsetWidth;
   el.classList.add('show');
-  if (_actTimer) { clearTimeout(_actTimer); _actTimer = null; }
-  // 上一张卡的淡出定时器必须清掉：否则它会把刚弹出的新卡提前收走，
-  // 而新卡的 hideActCard 看到 display=none 直接返回，配对恢复丢失 → 永久卡在暂停
-  if (_actHideTimer) { clearTimeout(_actHideTimer); _actHideTimer = null; }
   _actTimer = setTimeout(hideActCard, 2300);
 }
 
 function hideActCard() {
   const el = $('actCard');
-  if (_actTimer) { clearTimeout(_actTimer); _actTimer = null; }
-  if (_actHideTimer) { clearTimeout(_actHideTimer); _actHideTimer = null; }
+  const finish = () => {
+    _clearActCard();
+    if (_storyPanelOpen()) return;
+    const panel = $('storyDialog');
+    if (panel) delete panel.dataset.inputLocked;
+    _resumeAfterStory();
+  };
+  clearTimeout(_actTimer); clearTimeout(_actHideTimer); _actTimer = null;
   if (el && el.style.display !== 'none') {
     el.classList.remove('show');
     el.classList.add('out');
-    _actHideTimer = setTimeout(() => {
-      _actHideTimer = null;
-      el.style.display = 'none';
-      el.classList.remove('out');
-    }, 620);
-  }
-  // 幕卡的暂停在这里配对恢复（此前依赖后续剧情框兜底解锁，剧情为空时会永久卡在暂停）。
-  // 若剧情框已经弹出，把恢复留给 hideStoryDialog，避免对白还没读完战斗就动起来。
-  // 注意：即使卡片已不可见也要走到这里，保证「暂停」一定有配对的「恢复」。
-  const sp = $('storyDialog');
-  if (!sp || sp.style.display !== 'flex') _resumeAfterStory();
+    _actHideTimer = setTimeout(finish, 620);
+  } else finish();
 }
 
 /** 渲染委托面板（打开时与每次进度变化后调用） */
@@ -2279,7 +2690,7 @@ function renderQuestPanel(force) {
   if (typeof QuestSystem === 'undefined' || !$('questPanel')) return;
   const snap = QuestSystem.getSnapshot();
   // 面板可能在游戏进行中被 updateHUD 反复刷新：数据没变就别重建 DOM
-  const _sig = QuestSystem._s.idx + '|' + QuestSystem.totalItems() + '|' + JSON.stringify(QuestSystem._s.chapters);
+  const _sig = G.wave + '|' + QuestSystem._s.idx + '|' + QuestSystem.totalItems() + '|' + JSON.stringify(QuestSystem._s.chapters);
   if (!force && _sig === _questPanelSig) return;
   _questPanelSig = _sig;
 
@@ -2287,7 +2698,7 @@ function renderQuestPanel(force) {
   const cur = $('questCurrent');
   if (snap.active) {
     const d = snap.active.def, it = QUEST_ITEMS[d.item];
-    const en = (typeof ENEMY_DEFS !== 'undefined' && ENEMY_DEFS[d.enemy]) ? ENEMY_DEFS[d.enemy].name : d.enemy;
+    const en = d.from;
     const p = clamp(snap.active.items / Math.max(1, d.need), 0, 1);
     cur.innerHTML =
       '<div class="qcur">' +
@@ -2298,35 +2709,48 @@ function renderQuestPanel(force) {
         '<div class="qbar"><i style="width:' + (p * 100).toFixed(0) + '%"></i></div>' +
       '</div>';
   } else if (snap.finished) {
-    cur.innerHTML = '<div class="qcur"><div class="qa">全 篇 终</div><div class="qt">🔔 六件信物，六个夜晚</div>' +
-      '<div class="qg">你已经把这场梦完整地读了一遍。梦魇还会再来，但你不再问「为什么是我」。</div></div>';
+    cur.innerHTML = '<div class="qcur"><div class="qa">全 篇 终</div><div class="qt">🔔 六件信物，一场雨夜</div>' +
+      '<div class="qg">信物已经集齐。那七分钟里留下的线索，都收在下面的背包里。</div></div>';
   } else {
     const nx = QuestSystem.getNext();
     cur.innerHTML = '<div class="qcur"><div class="qa">等 待 解 锁</div><div class="qt">📜 下一份委托尚未出现</div>' +
-      '<div class="qg">' + (nx ? '推进到第 <b>' + nx.unlockWave + '</b> 波时，会有新的信物出现在梦魇身上。' : '全部委托已完成。') + '</div></div>';
+      '<div class="qg">' + (nx ? '第 <b>' + Math.max(nx.unlockWave, G.wave + 1) + '</b> 波开始时接取下一份委托。' : '全部委托已完成。') + '</div></div>';
   }
 
   // ---- 信物背包 ----
   const items = snap.items;
   $('questItemCount').textContent = QuestSystem.totalItems() + ' 件';
   const iel = $('questItems');
-  iel.innerHTML = items.length
-    ? items.map(x => {
-        const r = (typeof RARITY !== 'undefined' && RARITY[x.def.rare]) ? RARITY[x.def.rare] : { color: '#94a3b8' };
-        return '<div class="qitem" data-item="' + x.id + '" style="border-color:' + r.color + '55" title="点击查看全文">' +
-          '<span class="qi">' + x.def.icon + '</span>' +
-          '<span class="qn" style="color:' + r.color + '">' + x.def.name + '</span>' +
-          '<span class="qc">×' + x.count + '</span></div>';
-      }).join('')
-    : '<div class="qempty">还没有信物。击杀委托指定的梦魇即可掉落 —— 面板上方写着"信物持有者"。</div>';
-  iel.querySelectorAll('[data-item]').forEach(el => { el.onclick = () => openQuestItem(el.dataset.item); });
+  // 进度变化不用重建信物按钮。掉落改变背包时，键盘焦点留在原来的那一件。
+  const itemSig = items.map(x => x.id + ':' + x.count).join('|');
+  if (iel.dataset.items !== itemSig) {
+    const focused = document.activeElement;
+    const keep = focused && iel.contains(focused) && focused.dataset.item;
+    iel.dataset.items = itemSig;
+    iel.innerHTML = items.length
+      ? items.map(x => {
+          const r = (typeof RARITY !== 'undefined' && RARITY[x.def.rare]) ? RARITY[x.def.rare] : { color: '#94a3b8' };
+          return '<button type="button" class="qitem" data-item="' + x.id + '" aria-haspopup="dialog" aria-controls="itemDetail" style="border-color:' + r.color + '55" title="查看全文">' +
+            '<span class="qi" aria-hidden="true">' + x.def.icon + '</span>' +
+            '<span class="qn" style="color:' + r.color + '">' + x.def.name + '</span>' +
+            '<span class="qc">×' + x.count + '</span></button>';
+        }).join('')
+      : '<div class="qempty">还没有信物。接取委托后，击杀上方目标中的梦魇有机会找到信物。</div>';
+    iel.querySelectorAll('[data-item]').forEach(el => {
+      el.onclick = () => openQuestItem(el.dataset.item);
+      if (el.dataset.item === keep) el.focus({preventScroll:true});
+    });
+  }
 
   // ---- 六章进度 ----
   $('questProg').textContent = snap.doneCount + ' / ' + snap.total + ' 完成';
   $('questList').innerHTML = snap.chapters.map(c => {
+    if (!c.current && !c.done) return '<div class="qrow locked"><span class="qi2">🔒</span>' +
+      '<div><div class="qn2">' + c.def.title + '</div><div class="qd2">' +
+      (c.idx ? '需先完成上一章' : '第一章') + '</div></div><span class="qs">第 ' + c.def.unlockWave + ' 波起</span></div>';
     const it = QUEST_ITEMS[c.def.item];
-    const cls = c.done ? 'done' : (c.current ? 'cur' : 'locked');
-    const st = c.done ? '✅ 已完成' : (c.current ? ('进行中 ' + c.items + '/' + c.def.need) : ('第 ' + c.def.unlockWave + ' 波解锁'));
+    const cls = c.done ? 'done' : 'cur';
+    const st = c.done ? '✅ 已完成' : ('进行中 ' + c.items + '/' + c.def.need);
     return '<div class="qrow ' + cls + '">' +
       '<span class="qi2">' + (c.done ? '✅' : it.icon) + '</span>' +
       '<div><div class="qn2">' + c.def.title + '</div>' +
@@ -2347,6 +2771,7 @@ function showQuestPanel() {
 function closeQuestPanel() {
   const el = $('questPanel');
   if (!el) return;
+  closeQuestItem(false);
   el.style.display = 'none';
   el.classList.remove('open');
 }
@@ -2364,14 +2789,30 @@ function openQuestItem(id) {
   $('itemDesc').textContent = d.desc;
   $('itemLore').textContent = d.lore;
   const el = $('itemDetail');
+  el.dataset.questItem = id;
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-labelledby', 'itemName');
+  el.setAttribute('aria-describedby', 'itemFrom itemDesc itemLore');
   el.classList.remove('show');
   void el.offsetWidth;
   el.classList.add('show');
+  el.scrollTop = 0;
+  $('itemClose').focus?.({preventScroll:true});
+  el.onkeydown = e => {
+    if ($('storyDialog')?.dataset.inputLocked === 'true') return;
+    if (e.key === 'Tab') { e.preventDefault(); $('itemClose').focus(); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeQuestItem(); }
+  };
 }
 
-function closeQuestItem() {
+function closeQuestItem(restoreFocus = true) {
   const el = $('itemDetail');
-  if (el) el.classList.remove('show');
+  if (!el) return;
+  const id = el.dataset.questItem;
+  el.classList.remove('show');
+  delete el.dataset.questItem;
+  if (restoreFocus && id && $('questPanel')?.classList.contains('open'))
+    $('questItems').querySelector('[data-item="' + id + '"]')?.focus?.({preventScroll:true});
 }
 
 /** HUD 上的委托进度小条（随时能看到"还差几件"） */
@@ -2389,14 +2830,14 @@ function updateQuestHUD() {
     return;
   }
   const it = QUEST_ITEMS[act.def.item];
-  const sig = act.def.id + '|' + act.prog.items + '|' + act.def.need;
+  const sig = act.def.id + '|' + act.prog.items + '|' + act.def.need + '|' + act.prog.kills;
   if (sig === _questHudSig) return;
   _questHudSig = sig;
   const done = act.prog.items >= act.def.need;
   el.style.display = '';
   el.innerHTML = '<span class="chi">📜</span><b>' + it.name + '</b>' +
     '<span class="chp ' + (done ? 'ok' : 'no') + '">' + act.prog.items + '/' + act.def.need + '</span>';
-  const en = (typeof ENEMY_DEFS !== 'undefined' && ENEMY_DEFS[act.def.enemy]) ? ENEMY_DEFS[act.def.enemy].name : act.def.enemy;
+  const en = act.def.from;
   el.title = '【' + act.def.act + '】' + act.def.title + '\n目标：击杀 ' + en + ' 收集 ' + it.name +
     '（已击杀 ' + act.prog.kills + ' 只）\n点击查看全部委托（L）';
 }
@@ -2409,23 +2850,27 @@ let _bossBarSig = '';
 function updateBossBar() {
   const el = $('bossBar');
   if (!el || typeof G === 'undefined' || !G) return;
-  let boss = null;
-  for (const e of G.enemies) { if (e.boss && !e.dead) { boss = e; break; } }
+  const { boss, cue } = priorityBossThreat();
   if (!boss) {
-    if (_bossBarSig !== '') { _bossBarSig = ''; el.classList.remove('show'); el.style.display = 'none'; }
+    if (_bossBarSig !== '') {
+      _bossBarSig = ''; el.classList.remove('show'); el.style.display = 'none';
+      delete el.dataset.casting; delete el.dataset.boss;
+    }
     return;
   }
   const hp = clamp(boss.hp / boss.maxHp, 0, 1);
   const bdef = (typeof BOSS_DEFS !== 'undefined' && BOSS_DEFS[boss.bossKey]) ? BOSS_DEFS[boss.bossKey] : null;
   const phN = bdef ? ((bdef.phases[boss.phase] || {}).name || '') : '';
   const transitioning=(boss.phaseBarrier || 0)>0;
-  const cue=enemyCastCue(boss),guard=boss.encounter && boss.encounter.controlGuard || 0;
+  const guard=boss.encounter && boss.encounter.controlGuard || 0;
   const status=transitioning?' · 转换护甲':cue?' · '+cue.label+' '+cue.left.toFixed(1)+'秒':guard>0?' · 武器眩晕抵抗 '+guard.toFixed(1)+'秒':'';
-  const sig = boss.maxHp + '|' + Math.round(hp * 1000) + '|' + boss.phase+'|'+status;
+  const sig = [boss.bossKey, boss.maxHp, Math.round(hp * 1000), boss.phase, status, boss.shield, boss.shieldMax].join('|');
   if (sig === _bossBarSig) return;
   _bossBarSig = sig;
+  if (el.dataset.boss !== boss.bossKey) el.dataset.boss = boss.bossKey;
+  if (el.dataset.casting !== String(!!cue)) el.dataset.casting = String(!!cue);
   el.style.display = 'block';
-  requestAnimationFrame(() => el.classList.add('show'));
+  requestAnimationFrame(() => { if (_bossBarSig) el.classList.add('show'); });
   $('bbName').textContent = (bdef ? bdef.name : boss.def.name);
   $('bbPhase').textContent = phN+status;
   $('bbPhase').style.display = phN ? '' : 'none';
@@ -2440,14 +2885,37 @@ function updateBossBar() {
  *  存档管理面板
  *  槽位：0 = 自动存档，1~3 = 手动槽。数据层全在 save.js 的 SaveSystem。
  * ================================================================== */
-let _svConfirmSlot = -1;
 let _svToastTimer = null;
+let _svRunStamp = null;
+let _svPending = null;
+
+// 初始化首页也会 newGame() 绘制背景。只有玩家开局、继续或载入后才允许从面板保存。
+// 首波前的真实备战（包括手动暂停）可写，不能拿 wave > 0 判定。
+function setSaveSession(run) {
+  _svRunStamp = run ? run.runStamp : null;
+  closeSavePanel();
+}
+function canSaveSession() {
+  return _svRunStamp !== null && !!G && !G.over && G.runStamp === _svRunStamp &&
+    (G.state === 'build' || G.state === 'wave') && $('overlay')?.style.display === 'none';
+}
+// 一个面板只允许一个操作待确认；关闭、换按钮、换存档内容或超时都失效。
+function cancelSaveConfirmation() {
+  if (!_svPending) return;
+  const pending = _svPending;
+  _svPending = null;
+  clearTimeout(pending.timer);
+  pending.button.textContent = pending.label;
+  pending.button.removeAttribute('aria-label');
+  if ($('svToast')?.textContent === pending.message) $('svToast').classList.remove('show');
+}
 
 function svToast(msg, tone) {
   const el = $('svToast');
   if (!el) return;
   el.textContent = msg;
-  el.className = tone || '';
+  el.classList.remove('show', 'warn', 'err');
+  if (tone) el.classList.add(tone);
   requestAnimationFrame(() => el.classList.add('show'));
   clearTimeout(_svToastTimer);
   _svToastTimer = setTimeout(() => el.classList.remove('show'), 2400);
@@ -2456,9 +2924,36 @@ function svToast(msg, tone) {
 function renderSavePanel() {
   const el = $('saveSlots');
   if (!el || typeof SaveSystem === 'undefined') return;
-  const slots = SaveSystem.list();
-  const cur = (typeof G !== 'undefined' && G && !G.over) ? G : null;
-  const canSave = !!cur;
+  cancelSaveConfirmation();
+  const panel = $('savePanel');
+  panel.onclick = e => { if (_svPending && e.target !== _svPending.button) cancelSaveConfirmation(); };
+  const canSave = canSaveSession();
+  const owner = _svRunStamp;
+  const raw = [], slots = SaveSystem.list(raw);
+  const slotName = s => s === 0 ? '自动存档' : '槽 ' + s;
+  function current(button) {
+    if (!panel.classList.contains('open') || !panel.contains(button)) return false;
+    // 先核对所有槽（含空串、坏档与空槽），再开始写入；localStorage 本身不支持多键事务。
+    if (raw.some((value, s) => value === undefined || SaveSystem._slotRaw(s) !== value)) {
+      renderSavePanel(); svToast('槽位已变化或无法读取，请重新确认', 'warn'); return false;
+    }
+    return true;
+  }
+  function confirmAction(button, action, target, message) {
+    const pending = _svPending;
+    cancelSaveConfirmation();
+    if (pending && pending.raw === raw && pending.button === button &&
+        pending.target === target && pending.action === action && performance.now() < pending.until) return true;
+    const timer = setTimeout(() => {
+      cancelSaveConfirmation();
+      if (panel.classList.contains('open')) svToast('确认已超时，未执行' + action + target, 'warn');
+    }, 4000);
+    _svPending = { button, action, target, raw, label: button.textContent, message, timer, until: performance.now() + 4000 };
+    button.textContent = '确认' + action + (button.id === 'svWipe' ? target : '');
+    button.setAttribute('aria-label', '确认' + action + target);
+    svToast(message, 'warn');
+    return false;
+  }
   const DIFF_ICON = { normal: '🌙', hard: '🔥', hell: '💀', admin: '👑' };
   const MODE_ICON = { limited: '⏳', unlimited: '♾️' };
 
@@ -2468,10 +2963,17 @@ function renderSavePanel() {
     if (!s.info) {
       return '<div class="' + cls + '"><span class="svtag">' + tag + '</span>' +
         '<div class="svmain"><div class="svname">空槽位</div>' +
-        '<div class="svmeta">把当前进度存到这里' + (cur ? '' : '（当前没有进行中的对局）') + '</div></div>' +
+        '<div class="svmeta">把当前进度存到这里' + (canSave ? '' : '（当前没有进行中的对局）') + '</div></div>' +
         '<div class="svacts"><div class="r1">' +
         '<button class="svbtn" data-save="' + s.slot + '"' + (canSave ? '' : ' disabled') + '>存入</button>' +
         '</div></div></div>';
+    }
+    if (s.info.broken) {
+      const blocked = s.info.unavailable;
+      return '<div class="' + cls + '"><span class="svtag">' + tag + '</span>' +
+        '<div class="svmain"><div class="svname">' + (blocked ? '暂时无法读取本机存档' : '存档数据无法识别') + '</div>' +
+        '<div class="svmeta">原始数据已保留，导入不会覆盖此槽。</div></div>' +
+        (blocked ? '' : '<button class="svbtn red" data-del="' + s.slot + '">删除</button>') + '</div>';
     }
     const m = s.info;
     const chips = [
@@ -2503,7 +3005,12 @@ function renderSavePanel() {
 
   el.querySelectorAll('[data-save]').forEach(b => b.onclick = () => {
     const slot = +b.dataset.save;
-    if (!G || G.over) { svToast('当前没有可保存的对局', 'warn'); return; }
+    if (!current(b)) return;
+    if (!canSave || owner !== _svRunStamp || !canSaveSession()) {
+      cancelSaveConfirmation(); svToast('当前没有可保存的对局', 'warn'); return;
+    }
+    if (raw[slot] !== null && !confirmAction(b, '覆盖', slotName(slot),
+        slotName(slot) + ' 的第 ' + slots[slot].info.wave + ' 波存档将被替换，4 秒内再点确认覆盖')) return;
     const r = SaveSystem.write(slot, SaveSystem.capture(), slot === 0 ? '自动存档' : '手动存档');
     if (r.ok) {
       renderSavePanel();
@@ -2512,38 +3019,45 @@ function renderSavePanel() {
     }
     else svToast(r.reason === 'quota' ? '❌ 浏览器存储空间已满' : '❌ 保存失败', 'err');
   });
-  el.querySelectorAll('[data-load]').forEach(b => b.onclick = () => loadSaveSlot(+b.dataset.load));
+  el.querySelectorAll('[data-load]').forEach(b => b.onclick = () => {
+    const slot = +b.dataset.load;
+    if (!current(b) || b.disabled) return;
+    if (canSaveSession() && !confirmAction(b, '载入', slotName(slot),
+        '载入' + slotName(slot) + ' 将替换当前进度，4 秒内再点确认载入')) return;
+    const data = SaveSystem.read(slot);
+    if (data) doLoadSlot(slot, data);
+    else svToast('这个槽位无法载入', 'warn');
+  });
   el.querySelectorAll('[data-export]').forEach(b => b.onclick = () => {
     if (SaveSystem.exportFile(+b.dataset.export)) svToast('📥 已导出存档文件');
     else svToast('❌ 导出失败', 'err');
   });
   el.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
     const slot = +b.dataset.del;
-    if (_svConfirmSlot !== -1000 - slot) {
-      _svConfirmSlot = -1000 - slot;
-      svToast('⚠️ 再点一次「删除」确认', 'warn');
-      setTimeout(() => { if (_svConfirmSlot === -1000 - slot) _svConfirmSlot = -1; }, 4000);
-      return;
-    }
-    _svConfirmSlot = -1;
+    if (!current(b) || !confirmAction(b, '删除', slotName(slot),
+        '即将删除' + slotName(slot) + '，4 秒内再点确认删除')) return;
     SaveSystem.remove(slot);
+    if (slot === 0 && $('overlay')?.style.display === 'flex') syncContinueFromStorage();
     renderSavePanel();
-    svToast('🗑 已删除' + (slot === 0 ? '自动存档' : '槽 ' + slot));
+    if (SaveSystem._slotRaw(slot) === null) svToast('🗑 已删除' + slotName(slot));
+    else svToast('删除未完成，请检查本机存储', 'err');
   });
+  const wipe = $('svWipe');
+  if (wipe) wipe.onclick = function clearAll() {
+    if (wipe.onclick !== clearAll || !current(wipe) || !confirmAction(wipe, '清空', '所有槽位',
+        '即将清空自动存档和全部手动槽，4 秒内再点确认清空')) return;
+    raw.forEach((value, s) => { if (value !== null) SaveSystem.remove(s); });
+    if ($('overlay')?.style.display === 'flex') syncContinueFromStorage();
+    renderSavePanel();
+    if (raw.every((_, s) => SaveSystem._slotRaw(s) === null)) svToast('🗑 已清空全部槽位');
+    else svToast('清空未完成，请检查本机存储', 'err');
+  };
 }
 
-/** 载入：进行中的对局会被替换，所以要二次确认 */
+// 旧的按槽载入入口复用同一个按钮与确认状态，不能绕过面板的内容检查。
 function loadSaveSlot(slot) {
-  const d = SaveSystem.read(slot);
-  if (!d) { svToast('这个槽位是空的', 'warn'); return; }
-  if (typeof G !== 'undefined' && G && !G.over && G.wave > 0 && _svConfirmSlot !== slot) {
-    _svConfirmSlot = slot;
-    svToast('⚠️ 当前进度将被替换，再点一次「载入」确认', 'warn');
-    setTimeout(() => { if (_svConfirmSlot === slot) _svConfirmSlot = -1; }, 4000);
-    return;
-  }
-  _svConfirmSlot = -1;
-  doLoadSlot(slot, d);
+  if (!$('savePanel')?.classList.contains('open')) showSavePanel();
+  $('saveSlots')?.querySelector('[data-load="' + Number(slot) + '"]')?.click();
 }
 
 function doLoadSlot(slot, d) {
@@ -2557,10 +3071,13 @@ function doLoadSlot(slot, d) {
     paused = false;
     if ($('btnPause')) $('btnPause').textContent = '⏸';
     if ($('adminBar')) $('adminBar').style.display = G.admin ? 'flex' : 'none';
-    if (typeof closeSavePanel === 'function') closeSavePanel();
+    if (G.admin && $('adWave')) $('adWave').value = Math.max(1, Math.min(999, G.wave));
+    setSaveSession(G);
+    syncStoryPlaybackUI();
     if (typeof updateHUD === 'function') { hudT = 0; updateHUD(0.1); }
     setTip('已载入存档：第 ' + G.wave + ' 波 · ' + ((DIFFS[G.diffKey] || {}).name || G.diffKey) +
-      (restartingWave ? '；战斗中存档已恢复为本波备战' : ''), 6);
+      (G.recoveredFinal ? '；旧档在结算前中断，按原波初记录重开终局' :
+        restartingWave ? '；重开前可布阵，暂停产出和冷却，不重复奖励金币' : ''), 6);
     if (typeof SFX !== 'undefined' && SFX.up) SFX.up();
   } catch (e) {
     console.error('[Save] 载入失败:', e);
@@ -2578,6 +3095,7 @@ function showSavePanel() {
 }
 
 function closeSavePanel() {
+  cancelSaveConfirmation();
   const el = $('savePanel');
   if (!el) return;
   el.style.display = 'none';
@@ -2597,21 +3115,16 @@ function resetStoryPresentation(settle) {
     storyQueue.forEach(data => StoryFlow.skip(data));
   }
   StoryFlow.cancelMercy();
-  clearTimeout(_fwPendingTimer); _fwPending = null; _fwPendingTimer = null;
+  _fwPending = null;
   clearTimeout(_fwCrashTimer); clearTimeout(_fwChatTimer); clearTimeout(_fwRevertTimer);
-  clearTimeout(_actTimer); clearTimeout(_actHideTimer); _actTimer = null; _actHideTimer = null;
+  _clearActCard();
   hideStoryDialog();
   hideFakeCrash();
   revertFourthWall();
   hideDeepDreamTransition();
-  ['actCard', 'fourthWallChat'].forEach(id => {
-    const el = $(id);
-    if (el) el.style.display = 'none';
-  });
+  if ($('fourthWallChat')) $('fourthWallChat').style.display = 'none';
   const toast = $('dreamToast');
   if (toast) toast.innerHTML = '';
-  const act = $('actCard');
-  if (act) act.classList.remove('show', 'out');
   if (typeof FourthWall !== 'undefined' && FourthWall._state) {
     FourthWall._state.activeEffects = [];
     FourthWall._state.chatMessages = [];
@@ -2640,8 +3153,9 @@ function showCombatVictory() {
     '<div class="btns"><button class="big" id="restartCombat" type="button">再守一次</button>' +
     '<button class="big" id="toMenu2" type="button">返回主菜单</button></div></div>';
   $('restartCombat').onclick = () => {
-    menuExperience = G.experience; menuDiff = G.diffKey; menuMode = G.mode;
-    startRun(G.trialId);
+    const entry = runEntry(G.trialId, G);
+    if (entry.trial) startRun(entry.trial.id, entry); // one-click trial retry
+    else requestNewRun(entry, $('restartCombat'));
   };
   $('toMenu2').onclick = showMenu;
 }

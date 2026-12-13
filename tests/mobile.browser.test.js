@@ -20,7 +20,7 @@ async function exercise(engine,name,viewport){
       await page.locator('#'+button).tap();await page.locator('#'+panel).waitFor({state:'visible'});await page.locator('#'+close).tap();await page.locator('#startPanel').waitFor({state:'visible'});
     }
     await page.locator('#btnSaveMgr').tap();await page.locator('#saveClose').tap();await page.locator('#startPanel').waitFor({state:'visible'});
-    await page.locator('[data-experience="combat"]').tap();await page.locator('#phoneMenuStart').tap();
+    await page.locator('[data-experience="combat"]').tap();await page.locator('#phoneMenuStart').tap();await page.locator('#tutorialSkip').tap();
     await page.waitForFunction(()=>TouchControls.playing()&&document.body.classList.contains('phone-playing'));
     await page.evaluate(()=>{paused=true;G.gold=5000;G.souls=1000;SFX.on=false;Music.setEnabled(false);hudT=0;updateHUD(1);});
     const layout=await page.evaluate(()=>{const wrap=document.getElementById('wrap').getBoundingClientRect(),dock=document.getElementById('phoneDock').getBoundingClientRect(),hud=document.getElementById('phoneHud').getBoundingClientRect();
@@ -60,11 +60,11 @@ async function exercise(engine,name,viewport){
     const choice=await page.locator('.story-choices button').first().evaluate(el=>({height:el.getBoundingClientRect().height,min:getComputedStyle(el).minHeight,transform:getComputedStyle(el).transform,parent:el.parentElement.className}));assert.ok(choice.height>=48,JSON.stringify(choice));await page.evaluate(()=>{hideStoryDialog();G.experience='combat';});
     await page.setViewportSize(viewport.width>viewport.height?{width:390,height:844}:{width:844,height:390});await page.evaluate(()=>refitAll());
     await page.locator('#phoneBuild').tap();await page.locator('[data-build="miner"]').tap();const secondCell=await cell(1,0);await page.touchscreen.tap(secondCell.x,secondCell.y);await page.waitForFunction(()=>G.grid[1]&&G.grid[1].type==='miner');await page.locator('#phoneCancel').tap();await capture('opposite-orientation');
-    await page.evaluate(()=>{G.bed.hp=0;gameOver();});await page.locator('#toMenu').tap();await page.locator('#phoneMenuStart').waitFor({state:'visible'});await page.locator('#phoneMenuStart').tap();await page.waitForFunction(()=>TouchControls.playing());await page.evaluate(()=>{paused=true;G.gold=5000;});
+    await page.evaluate(()=>{G.bed.hp=0;gameOver();});await page.locator('#toMenu').tap();await page.locator('#phoneMenuStart').waitFor({state:'visible'});await page.locator('#phoneMenuStart').tap();await page.locator('#tutorialSkip').tap();await page.waitForFunction(()=>TouchControls.playing());await page.evaluate(()=>{paused=true;G.gold=5000;});
     await page.locator('#phoneMore').tap();await page.locator('[data-native="classic"]').tap();assert.equal(await page.evaluate(()=>TouchControls.active()),false);assert.equal(await page.locator('#overlay').evaluate(el=>el.parentElement.id),'wrap','classic mode returns the original DOM controls');
     await page.reload();assert.equal(await page.evaluate(()=>TouchControls.active()),false,'phone mode choice persists');await page.locator('#phoneEnable').tap();assert.equal(await page.evaluate(()=>TouchControls.active()),true);
     // Reorientation uses the same state and pointer geometry; no separate mobile save.
-    await page.locator('[data-experience="combat"]').tap();await page.locator('#phoneMenuStart').tap();await page.evaluate(()=>{paused=true;G.gold=5000;});
+    await page.locator('[data-experience="combat"]').tap();await page.locator('#phoneMenuStart').tap();await page.locator('#tutorialSkip').tap();await page.evaluate(()=>{paused=true;G.gold=5000;});
     await page.setViewportSize({width:390,height:844});await page.waitForTimeout(120);await page.evaluate(()=>Mobile.useRotatedLayout());await page.waitForFunction(()=>!TouchControls.active());
     const rotated=await page.evaluate(()=>{selectBuild('miner');const r=cv.getBoundingClientRect(),p=cellCenter(2,0);return{x:r.right-p.y/H*r.width,y:r.top+p.x/W*r.height};});
     await page.touchscreen.tap(rotated.x,rotated.y);await page.waitForFunction(()=>G.grid[2]&&G.grid[2].type==='miner');

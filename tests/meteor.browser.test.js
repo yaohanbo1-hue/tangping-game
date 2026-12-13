@@ -7,7 +7,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch();
  try{
   const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true}),errors=[];page.on('pageerror',e=>errors.push(e.message));
-  await page.goto('http://127.0.0.1:'+server.address().port);await page.locator('[data-experience="combat"]').tap();await page.locator('#phoneMenuStart').tap();
+  await page.goto('http://127.0.0.1:'+server.address().port);await page.locator('[data-experience="combat"]').tap();await page.locator('#phoneMenuStart').tap();await page.locator('#tutorialSkip').tap();
   await page.evaluate(()=>{paused=true;SFX.on=false;G.wave=20;G.state='wave';G.spawnQueue=[];G.bossQueue=[];G.enemies=[];globalThis.target=spawnEnemy('grunt',1,1);target.hp=target.maxHp=100000;target.speed=0;target.res={};target.weak={};target.shield=0;TouchControls.update();});
   await page.locator('#phoneSkills').tap();await page.locator('[data-skill="meteor"]').tap();await page.waitForTimeout(700);
   assert.deepEqual(await page.evaluate(()=>({paused,hp:target.hp,pending:G.effects.filter(e=>e.type==='meteor'&&!e.detonated).length})),{paused:true,hp:100000,pending:1},'a real skill touch cannot hurt while paused');
